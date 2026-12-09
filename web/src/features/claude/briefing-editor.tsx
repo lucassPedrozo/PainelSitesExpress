@@ -15,6 +15,7 @@ import {
   parseBriefingJson,
   servicesOf,
   withDifferentials,
+  withProofs,
   withField,
   withServices,
   type Service,
@@ -46,12 +47,16 @@ export function BriefingEditor({
    * linha vazia; sem este rascunho, o Enter no fim do texto sumiria na hora.
    */
   const [diferenciais, setDiferenciais] = useState(() => listToLines(briefing.diferenciais));
+  const [provas, setProvas] = useState(() => listToLines(briefing.provas));
 
   const trocarVista = (next: "fields" | "json") => {
     // Com o JSON quebrado, os campos mostrariam o rascunho de antes dele.
     if (next === "fields" && erro) return;
     if (next === "json") setJson(briefingToJson(briefing));
-    else setDiferenciais(listToLines(briefing.diferenciais));
+    else {
+      setDiferenciais(listToLines(briefing.diferenciais));
+      setProvas(listToLines(briefing.provas));
+    }
     setMode(next);
   };
 
@@ -199,6 +204,23 @@ export function BriefingEditor({
               onChange={(event) => {
                 setDiferenciais(event.target.value);
                 onChange(withDifferentials(briefing, event.target.value));
+              }}
+              className="max-h-48 resize-y text-sm leading-relaxed"
+            />
+          </fieldset>
+
+          <fieldset className="space-y-1" disabled={disabled}>
+            <Label htmlFor="briefing-provas" className="text-xs font-medium text-muted-foreground">
+              Provas · um fato conferível por linha
+            </Label>
+            <Textarea
+              id="briefing-provas"
+              rows={3}
+              value={provas}
+              placeholder={"Registro profissional (OAB, CRM, CRECI), certificação, cliente com nome, nota no Google"}
+              onChange={(event) => {
+                setProvas(event.target.value);
+                onChange(withProofs(briefing, event.target.value));
               }}
               className="max-h-48 resize-y text-sm leading-relaxed"
             />

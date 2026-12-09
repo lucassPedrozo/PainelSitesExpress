@@ -6,35 +6,55 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Larguras próprias do painel: abaixo de 900px a tabela de projetos vira
- * cartões (`tabela:`), e a partir de 1600px a coluna lateral fica ao lado
- * da lista (`lateral:`). Abaixo disso a lista tem a largura toda: com a
- * coluna ao lado num notebook, o nome do projeto ficava em 260px.
- *
- * A partir de 1968px (`margem:`) sobra margem à esquerda do contêiner para
- * as faixas de data da lista: o nome da faixa sai da tabela e vai para a
- * margem, numa raia de 6rem (`w-lane`) — 1792px de contêiner, 24px de
- * recuo, 6rem de raia e 1rem de folga até a borda da janela.
+ * Larguras próprias do painel (com o painel a 90%, ver o @theme): abaixo de
+ * 810px a tabela de projetos vira cartões (`tabela:`), e a partir de 1440px
+ * a coluna lateral fica ao lado da lista (`lateral:`). Abaixo disso a lista
+ * tem a largura toda: com a coluna ao lado num notebook, o nome do projeto
+ * ficava espremido. É também a partir dali que a tela de Projetos tem a
+ * altura da janela, com a lista e a atividade rolando dentro dos cartões.
  *
  * `max-w-wide` é o contêiner de todas as telas (e do cabeçalho): o
- * conteúdo cresce até 1792px em monitores grandes, no molde da tela de
- * Projetos.
+ * conteúdo cresce até 112rem (1613px, com o painel a 90%) em monitores
+ * grandes, no molde da tela de Projetos.
  */
 @theme {
-    --breakpoint-tabela: 56.25rem;
-    --breakpoint-lateral: 100rem;
-    --breakpoint-margem: 123rem;
-    --container-wide: 112rem;
-    /* O botão do próximo passo na lista: uma largura só, a do rótulo mais longo. */
-    --spacing-step: 11rem;
-    /* A raia da margem onde ficam as faixas de data da lista (`margem:`). */
-    --spacing-lane: 6rem;
+    /*
+     * O painel roda a 90% (ver `html` na camada base): 1rem = 14,4px. Numa
+     * media query, porém, o rem vale sempre os 16px do navegador — por isso
+     * as larguras abaixo são 90% das de antes, e o layout muda nas mesmas
+     * janelas em que mudava com o zoom de 90% do navegador: a tabela a partir
+     * de 810px, a coluna lateral a 1440px.
+     */
+    --breakpoint-sm: 36rem;
+    --breakpoint-md: 43.2rem;
+    --breakpoint-lg: 57.6rem;
+    --breakpoint-xl: 72rem;
+    --breakpoint-2xl: 86.4rem;
+    --breakpoint-tabela: 50.625rem;
+    --breakpoint-lateral: 90rem;
+    --container-wide: 124rem;
+    /*
+     * O botão do próximo passo na lista: uma largura só, a do rótulo mais
+     * longo ("Conectar GitHub", "Enviar ao cliente": 8,95rem, medido) com folga
+     * para a borda. Rótulo novo mais longo que esses pede esta medida de novo.
+     */
+    --spacing-step: 9.25rem;
+    /*
+     * A coluna de ação da tabela: os dois endereços (ícones de 2rem, com 0,25rem
+     * entre eles), o botão do passo e o resto da linha (os espaços, o fio, o
+     * "⋯" e o recuo da célula).
+     */
+    --spacing-action: calc(4.25rem + var(--spacing-step) + 5.5rem);
     /*
      * A altura de cada projeto na lista: a linha da tabela e o cartão do
      * celular têm todos a mesma, e o que é longo corta (reticências, "+N").
-     * No toque os botões sobem para 44px, e o cartão cresce junto.
+     * A linha tem duas linhas de texto por célula; abaixo de `xl`, a última
+     * atividade desce para baixo da etapa e ela ganha uma terceira
+     * (`row-narrow`). No toque os botões sobem para 44px, e o cartão cresce
+     * junto.
      */
-    --spacing-row: 7.5rem;
+    --spacing-row: 4rem;
+    --spacing-row-narrow: 4.5rem;
     --spacing-card: 16.125rem;
     --spacing-card-touch: 18.375rem;
 
@@ -95,6 +115,7 @@
     --color-background: var(--background);
     --color-foreground: var(--foreground);
     --color-card: var(--card);
+    --color-card-alt: var(--card-alt);
     --color-card-foreground: var(--card-foreground);
     --color-popover: var(--popover);
     --color-popover-foreground: var(--popover-foreground);
@@ -110,8 +131,9 @@
     --color-input: var(--input);
     --color-input-focus: var(--input-focus);
     --color-ring: var(--ring);
-    --color-chart-drive: var(--chart-drive);
-    --color-chart-panel: var(--chart-panel);
+    --color-chart-novos: var(--chart-novos);
+    --color-chart-gerados: var(--chart-gerados);
+    --color-chart-consumo: var(--chart-consumo);
 
     /* Estados: um tom por significado, cada um com a versão suave do fundo. */
     --color-destructive: var(--destructive);
@@ -181,6 +203,8 @@
     --background: oklch(0.975 0.006 230);
     --foreground: oklch(0.22 0.025 250);
     --card: oklch(1 0 0);
+    /* As linhas alternadas da lista de projetos: #fcfcfc sobre o branco do cartão. */
+    --card-alt: #fcfcfc;
     --card-foreground: oklch(0.22 0.025 250);
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.22 0.025 250);
@@ -197,13 +221,19 @@
     /* O campo em foco: a mesma borda de 1px, um degrau mais escura. Sem halo em volta. */
     --input-focus: oklch(0.8 0.015 240);
     /*
-     * As duas séries do gráfico de projetos novos: os recebidos pelo Drive e
-     * os criados no painel. Azul e laranja da paleta categórica de referência,
+     * As duas leituras do gráfico do topo de Projetos: os projetos novos e os
+     * gerados. Azul e laranja da paleta categórica de referência,
      * conferidos pelo validador (separação para daltonismo e contraste) sobre
      * o cartão branco; no escuro, os passos da mesma paleta sobre o cartão escuro.
      */
-    --chart-drive: oklch(0.575 0.163 255.5);
-    --chart-panel: oklch(0.671 0.175 40.6);
+    --chart-novos: oklch(0.575 0.163 255.5);
+    --chart-gerados: oklch(0.671 0.175 40.6);
+    /*
+     * O consumo do Claude no Resumo do projeto: uma série só, no azul da
+     * escala de magnitude da paleta de referência (conferido pelo validador
+     * sobre o fundo do diálogo, nos dois temas).
+     */
+    --chart-consumo: oklch(0.575 0.163 255.5);
     --ring: oklch(0.45 0.07 252);
 
     --destructive: oklch(0.52 0.19 27);
@@ -241,6 +271,8 @@
     --background: oklch(0.17 0.012 240);
     --foreground: oklch(0.96 0.005 240);
     --card: oklch(0.215 0.014 240);
+    /* O mesmo degrau do claro (~1% de luz), no sentido do escuro: um pouco acima do cartão. */
+    --card-alt: oklch(0.225 0.014 240);
     --card-foreground: oklch(0.96 0.005 240);
     --popover: oklch(0.235 0.015 240);
     --popover-foreground: oklch(0.96 0.005 240);
@@ -255,8 +287,9 @@
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 16%);
     --input-focus: oklch(1 0 0 / 26%);
-    --chart-drive: oklch(0.622 0.161 255.1);
-    --chart-panel: oklch(0.622 0.173 40.1);
+    --chart-novos: oklch(0.622 0.161 255.1);
+    --chart-gerados: oklch(0.622 0.173 40.1);
+    --chart-consumo: oklch(0.622 0.161 255.1);
     --ring: oklch(0.8 0.05 250);
 
     --destructive: oklch(0.78 0.15 25);
@@ -290,9 +323,9 @@
  */
 /*
  * O fio que separa as colunas da lista de projetos: à esquerda da célula,
- * preso à linha horizontal de cima e curto — 44px, metade da altura útil da
- * linha (os 120px menos os 16px de recuo em cima e embaixo). Marca onde cada
- * coluna começa sem fechar a linha numa grade.
+ * preso à linha horizontal de cima e curto — 44px: desce o recuo de 12px da
+ * célula e as duas linhas de texto, até a base do botão do passo. Marca onde
+ * cada coluna começa sem fechar a linha numa grade.
  */
 @utility cell-divider {
     position: relative;
@@ -340,8 +373,44 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
-    /* Barras de rolagem no tom do painel nos dois temas. */
-    scrollbar-color: color-mix(in oklch, var(--muted-foreground) 40%, transparent) transparent;
+  }
+  /*
+   * Barras de rolagem discretas, no tom do painel nos dois temas: um fio
+   * arredondado de 4px, sem setas nem trilho, solto 3px da borda e das pontas
+   * de quem rola (o cartão da lista, a atividade); sob o mouse engrossa e
+   * escurece. O Chrome deixa de lado o ::-webkit-scrollbar quando
+   * scrollbar-color ou scrollbar-width aparecem — por isso a forma padrão fica
+   * só para quem não tem o ::-webkit-scrollbar (o Firefox), e lá vale a fina.
+   */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-track {
+    margin: 4px;
+  }
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 9999px;
+    background-clip: padding-box;
+    background-color: color-mix(in oklch, var(--muted-foreground) 30%, transparent);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    border-width: 2px;
+    background-color: color-mix(in oklch, var(--muted-foreground) 55%, transparent);
+  }
+  ::-webkit-scrollbar-thumb:active {
+    background-color: color-mix(in oklch, var(--muted-foreground) 70%, transparent);
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in oklch, var(--muted-foreground) 35%, transparent) transparent;
+    }
   }
   /* Em tela de toque (ponteiro principal grosso), botões, campos e seletores
      sobem para 44px. No mouse o painel continua denso. */
@@ -361,8 +430,16 @@
   body {
     @apply bg-background text-foreground;
   }
+  /*
+   * O painel inteiro a 90%: o desenho que ele tinha com o zoom de 90% do
+   * navegador passa a ser o do zoom de 100%. Quase tudo é medido em rem e
+   * encolhe junto; as larguras de quebra estão ajustadas no @theme, e os
+   * gráficos leem a escala em `lib/root-scale.ts`. As bordas continuam em
+   * px, como ficavam no zoom de 90%.
+   */
   html {
     @apply font-sans;
+    font-size: 90%;
   }
   /*
    * "Reduzir movimento": menos deslocamento, não menos resposta. O que chega

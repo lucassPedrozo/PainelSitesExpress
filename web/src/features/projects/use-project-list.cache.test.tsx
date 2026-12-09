@@ -46,6 +46,8 @@ const projeto = (id: string, tagIds: string[] = []): Project =>
     publication: null,
     domain: `${id}.com.br`,
     domainCollections: 1,
+    duplicate: false,
+    isNew: false,
   }) as Project;
 
 const resposta = (projects: Project[]) => ({

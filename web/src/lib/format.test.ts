@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   describeMaterial,
+  formatBrl,
   formatBytes,
   formatDate,
   formatDateTime,
   formatDay,
   formatElapsed,
+  formatTokens,
   formatUsd,
   formatWhen,
   plural,
@@ -90,6 +92,15 @@ describe("durações, tamanhos e plurais", () => {
 
   it("moeda no formato daqui", () => {
     expect(formatUsd(0.42).replace(/\s/g, " ")).toBe("US$ 0,42");
+    expect(formatBrl(1234.5).replace(/\s/g, " ")).toBe("R$ 1.234,50");
+  });
+
+  it("tokens por alto", () => {
+    expect(formatTokens(820)).toBe("820");
+    expect(formatTokens(38_400)).toBe("38 mil");
+    expect(formatTokens(4_230_000)).toBe("4,2 mi");
+    expect(formatTokens(1_500)).toBe("1,5 mil");
+    expect(formatTokens(Number.NaN)).toBe("—");
   });
 
   it("plural sem '(s)', com número e só a palavra", () => {

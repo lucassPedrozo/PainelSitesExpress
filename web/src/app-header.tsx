@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { FolderKanban, LayoutDashboard, RefreshCw, Rocket, Search, Settings } from "lucide-react";
+import { Activity, FolderKanban, LayoutDashboard, RefreshCw, Rocket, Search, Settings } from "lucide-react";
 import joinvixLogo from "@/assets/joinvix-logo.png";
 import joinvixMark from "@/assets/joinvix-mark.png";
 import { AccountMenu } from "@/features/access/account-menu";
@@ -9,12 +9,13 @@ import { SlidingIndicator, useSlidingIndicator } from "@/components/sliding-indi
 import { formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-export type PanelSection = "projects" | "dashboard" | "deploy" | "settings";
+export type PanelSection = "projects" | "dashboard" | "deploy" | "executions" | "settings";
 
 const SECTIONS: Array<{ id: PanelSection; label: string; short: string; icon: ReactNode }> = [
   { id: "projects", label: "Projetos", short: "Projetos", icon: <FolderKanban /> },
   { id: "dashboard", label: "Dashboard", short: "Dashboard", icon: <LayoutDashboard /> },
   { id: "deploy", label: "Deploy", short: "Deploy", icon: <Rocket /> },
+  { id: "executions", label: "Execuções", short: "Execuções", icon: <Activity /> },
   { id: "settings", label: "Configurações", short: "Ajustes", icon: <Settings /> },
 ];
 

@@ -3,6 +3,7 @@ import { Eye, EyeOff, Loader2, Save, Sparkles } from "lucide-react";
 import type { PublicationSettings } from "@/lib/api/deploy";
 import { noPermission, usePermissions } from "@/lib/permissions";
 import { AdvancedOptions } from "./advanced-options";
+import { DnsCheck } from "./dns-check";
 import type { ValidationErrors } from "./deploy-types";
 import { Reason } from "@/components/disabled-hint";
 import { Field } from "@/components/field";
@@ -117,6 +118,8 @@ export function PublicationFields({
           />
         </Field>
       </div>
+
+      <DnsCheck domain={settings.domain} ftpServer={settings.ftpServer} />
 
       <GroupTitle>Acesso ao servidor</GroupTitle>
 

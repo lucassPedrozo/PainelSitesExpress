@@ -12,6 +12,7 @@ import { useTags } from "@/features/tags/use-tags";
 import { AppHeader, type PanelSection } from "@/app-header";
 import { Toaster } from "@/components/ui/sonner";
 import { PageSkeleton } from "@/components/page-layout";
+import { cn } from "@/lib/utils";
 
 /**
  * A seção de Deploy carrega sob demanda. Ela traz consigo o cliente do GitHub,
@@ -23,6 +24,11 @@ const DeployView = lazy(() => import("@/features/deploy/deploy-view").then((m) =
 /** O dashboard também: só quem o abre baixa a linha do tempo e as tabelas. */
 const DashboardView = lazy(() =>
   import("@/features/dashboard/dashboard-view").then((m) => ({ default: m.DashboardView })),
+);
+
+/** A de execuções também: é uma tela de consulta, aberta quando algo parece parado. */
+const ExecutionsView = lazy(() =>
+  import("@/features/executions/executions-view").then((m) => ({ default: m.ExecutionsView })),
 );
 
 /** A tela de configuração também carrega sob demanda. */
@@ -112,8 +118,19 @@ export default function App() {
       />
 
       {/* Todas as telas no molde da tela de Projetos: a mesma largura
-          (`max-w-wide`), o título no topo e 20 px entre os blocos. */}
-      <main key={section} id="conteudo" tabIndex={-1} className="mx-auto max-w-wide animate-appear space-y-5 px-4 py-6 outline-none md:px-6">
+          (`max-w-wide`), o título no topo e 20 px entre os blocos. A de
+          Projetos, com a atividade ao lado da lista (`lateral:`), tem a altura
+          da janela menos o cabeçalho (3,5rem e a borda): a página não rola, e
+          a lista e a atividade rolam dentro dos cartões. */}
+      <main
+        key={section}
+        id="conteudo"
+        tabIndex={-1}
+        className={cn(
+          "mx-auto max-w-wide animate-appear space-y-5 px-4 py-6 outline-none md:px-6",
+          section === "projects" && "lateral:flex lateral:h-[calc(100svh-3.5rem-1px)] lateral:flex-col",
+        )}
+      >
         {section === "settings" && canConfigure ? (
           <Suspense fallback={<PageSkeleton />}>
             <SettingsView focusSection={settingsFocus} />
@@ -127,6 +144,10 @@ export default function App() {
               onShowInProjects={showInProjects}
               onOpenWork={openWork}
             />
+          </Suspense>
+        ) : section === "executions" ? (
+          <Suspense fallback={<PageSkeleton aside={false} />}>
+            <ExecutionsView projects={list.projects} onOpenProject={showInProjects} />
           </Suspense>
         ) : section === "deploy" ? (
           <Suspense fallback={<PageSkeleton />}>

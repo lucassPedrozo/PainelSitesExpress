@@ -29,6 +29,9 @@ const continueClaudeSite = vi.fn();
 const generateClaudeSite = vi.fn();
 const saveClaudeOptions = vi.fn();
 const setClaudeSiteType = vi.fn();
+const requestClaudeMoreRounds = vi.fn();
+const acceptClaudeSite = vi.fn();
+const adjustClaudeSite = vi.fn();
 
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
@@ -41,12 +44,15 @@ vi.mock("@/lib/api", async (original) => ({
   generateClaudeSite: (...args: unknown[]) => generateClaudeSite(...args),
   saveClaudeOptions: (...args: unknown[]) => saveClaudeOptions(...args),
   setClaudeSiteType: (...args: unknown[]) => setClaudeSiteType(...args),
+  requestClaudeMoreRounds: (...args: unknown[]) => requestClaudeMoreRounds(...args),
+  acceptClaudeSite: (...args: unknown[]) => acceptClaudeSite(...args),
+  adjustClaudeSite: (...args: unknown[]) => adjustClaudeSite(...args),
 }));
 
 const { createQueryClient } = await import("@/lib/query");
 const { ClaudeBriefingCard } = await import("./claude-briefing-card");
 const { ClaudePanel } = await import("./claude-panel");
-const { ClaudeApprovalCard, ClaudeContinueCard, ClaudeSiteCard } = await import("./claude-site-card");
+const { ClaudeApprovalCard, ClaudeBelowScoreCard, ClaudeContinueCard, ClaudeSiteCard } = await import("./claude-site-card");
 
 const projeto = { id: "p1", name: "[04/09/2026] cliente.com.br", generations: [], claude: null } as unknown as Project;
 
@@ -179,6 +185,9 @@ beforeEach(() => {
   continueClaudeSite.mockResolvedValue({});
   generateClaudeSite.mockResolvedValue({});
   saveClaudeOptions.mockResolvedValue(opcoesDoProjeto);
+  requestClaudeMoreRounds.mockResolvedValue({});
+  acceptClaudeSite.mockResolvedValue({});
+  adjustClaudeSite.mockResolvedValue({ item: {} });
 });
 
 describe("o site nas rodadas de crítica e refino", () => {
@@ -192,16 +201,18 @@ describe("o site nas rodadas de crítica e refino", () => {
       "Revisão, concluído",
       "Crítica 1, concluído",
       "Refino 1, é onde o site está",
-      "Crítica 2, pela frente",
-      "Refino 2, pela frente",
       "Entregue, pela frente",
     ]);
+    // As rodadas até o limite não são prometidas: o site sai quando a crítica dá a nota.
+    expect(screen.getByText("O site é entregue quando uma crítica der nota 9 ou mais em todos os critérios. Limite: 2 rodadas.")).toBeInTheDocument();
     expect(within(linha).getByText("Refino 1").closest("[aria-current]")).toHaveAttribute("aria-current", "step");
 
     expect(screen.getByRole("heading", { name: "Última crítica · rodada 1" })).toBeInTheDocument();
     expect(screen.getByText("Pediu refino")).toBeInTheDocument();
     expect(screen.getByText(critica.resumo)).toBeInTheDocument();
-    expect(screen.getByText(/Ficaram abaixo: unicidade, tipografia e movimento\./)).toBeInTheDocument();
+    // A régua é a nota mínima do motor (9): um 8 ainda pede trabalho.
+    expect(screen.getByText(/Faltam: unicidade, composição, tipografia, espaçamento, movimento, texto e acabamento\./)).toBeInTheDocument();
+    expect(screen.getByText("7,4")).toBeInTheDocument();
     // Muitos problemas: a lista começa fechada, com a contagem por gravidade à vista.
     const resumo = screen.getByText("5 problemas apontados: 1 grave, 2 médios e 2 leves");
     expect(resumo.closest("details")).not.toHaveAttribute("open");
@@ -216,7 +227,7 @@ describe("o site nas rodadas de crítica e refino", () => {
     expect(botao("Validar")).toBeEnabled();
   });
 
-  it("com poucos problemas a lista vem aberta; entregue antes do fim, a linha diz por quê", () => {
+  it("com poucos problemas a lista vem aberta; entregue, a linha fecha na crítica que deu a nota", () => {
     const aprovou: ClaudeCritique = { ...critica, veredito: "aprovado", problemas: critica.problemas.slice(3) };
     mostrar(
       <ClaudeSiteCard
@@ -230,8 +241,8 @@ describe("o site nas rodadas de crítica e refino", () => {
     );
     expect(screen.getByText("Aprovou o site")).toBeInTheDocument();
     expect(screen.getByText("2 problemas apontados: 2 leves").closest("details")).toHaveAttribute("open");
-    expect(screen.getByText(/A crítica da rodada 1 aprovou o site/)).toBeInTheDocument();
-    expect(screen.getByText("Refino 1").closest("li")).toHaveTextContent("Refino 1, dispensado");
+    expect(screen.getByText("A crítica da rodada 1 deu nota 9 ou mais em todos os critérios: o site foi entregue.")).toBeInTheDocument();
+    expect(screen.queryByText("Refino 1")).toBeNull();
   });
 
   it("o ajuste não escolhe modelo: diz com qual roda e onde se troca", async () => {
@@ -249,9 +260,116 @@ describe("o site nas rodadas de crítica e refino", () => {
     expect(screen.getByLabelText("Pedir um ajuste")).toBeInTheDocument();
     expect(
       await screen.findByText(
-        "O ajuste roda com modelo Sonnet 5.5 (deste projeto) e esforço alto (padrão do painel). Para trocar, grave outros em “Opções do site”, no briefing abaixo.",
+        "O ajuste roda com modelo Sonnet 5.5 (deste projeto) e esforço alto (padrão do painel). Para trocar, grave outros em “Opções do site”, na vista Briefing.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("as duas vistas do cartão: em Ajustes ficam o pedido e os ajustes já feitos; em Site, a crítica e as telas", () => {
+    const feito = { ...etapa(7, "ajuste"), pedido: "troque a foto do topo pela fachada" };
+    const entregue = detalhe({
+      site: site({ situacao: "entregue", entregue: true, proximo: null, pipeline: { rodadas: 2, rodada: 2, fase: "entregue" }, critica: { ...critica, rodada: 2 }, etapas: [...site().etapas, feito] }),
+    });
+    const { unmount } = mostrar(<ClaudeSiteCard project={projeto} detail={entregue} busy={false} onPush={() => {}} view="ajustes" />);
+    expect(screen.getByLabelText("Pedir um ajuste")).toBeVisible();
+    const feitos = screen.getByRole("heading", { name: /Ajustes feitos/ }).parentElement!;
+    expect(within(feitos).getByText("troque a foto do topo pela fachada")).toBeVisible();
+    // A crítica e as telas continuam montadas, fora da vista.
+    expect(screen.getByRole("heading", { name: "Última crítica · rodada 2", hidden: true })).not.toBeVisible();
+    unmount();
+
+    mostrar(<ClaudeSiteCard project={projeto} detail={entregue} busy={false} onPush={() => {}} view="site" />);
+    expect(screen.getByRole("heading", { name: "Última crítica · rodada 2" })).toBeVisible();
+    expect(botao("Fotografar telas")).toBeVisible();
+    expect(screen.getByLabelText("Pedir um ajuste")).not.toBeVisible();
+  });
+
+  it("o ajuste livre passa por cima das regras do motor, avisa na confirmação e volta desligado", async () => {
+    const user = userEvent.setup();
+    const entregue = detalhe({
+      site: site({ situacao: "entregue", entregue: true, proximo: null, pipeline: { rodadas: 2, rodada: 2, fase: "entregue" }, critica: { ...critica, rodada: 2 } }),
+    });
+    mostrar(<ClaudeSiteCard project={projeto} detail={entregue} busy={false} onPush={() => {}} view="ajustes" />);
+    const chave = screen.getByRole("switch", { name: "Ajuste livre" });
+    expect(chave).not.toBeChecked();
+    await user.click(chave);
+    expect(chave).toBeChecked();
+    await user.type(screen.getByLabelText("Pedir um ajuste"), "troque as fontes por Geist");
+    await user.click(botao("Pedir ajuste"));
+    const confirmacao = await screen.findByRole("alertdialog");
+    expect(confirmacao).toHaveTextContent("Pedir o ajuste livre ao Claude?");
+    await user.click(within(confirmacao).getByRole("button", { name: /^Ajustar/ }));
+    await waitFor(() => expect(adjustClaudeSite).toHaveBeenCalledWith("p1", "troque as fontes por Geist", expect.objectContaining({ livre: true })));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Ajuste livre" })).not.toBeChecked());
+  });
+
+  it("antes da entrega, a vista Ajustes diz por que ainda não há o que pedir", () => {
+    mostrar(<ClaudeSiteCard project={projeto} detail={detalhe({ site: site() })} busy={false} onPush={() => {}} view="ajustes" />);
+    expect(screen.getByText(/O ajuste vem depois da entrega: o site ainda está sendo criado\./)).toBeVisible();
+    expect(screen.queryByLabelText("Pedir um ajuste")).toBeNull();
+  });
+});
+
+describe("o site parado abaixo da nota, no limite de rodadas", () => {
+  const parado = () =>
+    detalhe({
+      site: site({
+        situacao: "abaixo da nota",
+        proximo: null,
+        abaixoDaNota: true,
+        notaMinima: 9,
+        pipeline: { rodadas: 2, rodada: 2, fase: "abaixo_da_nota", notaMinima: 9 },
+        critica: { ...critica, rodada: 2, notas: { mercado: 9, abertura: 9, texto: 8, acabamento: 7 }, problemas: critica.problemas.slice(3) },
+        evolucao: [
+          { rodada: 1, veredito: "refinar", media: 7.5, menor: 6, notas: { mercado: 8, abertura: 8, texto: 6, acabamento: 8 } },
+          { rodada: 2, veredito: "refinar", media: 8.3, menor: 7, notas: { mercado: 9, abertura: 9, texto: 8, acabamento: 7 } },
+        ],
+      }),
+    });
+
+  it("diz o que falta e como as notas andaram; mais rodadas passa pela confirmação e manda a quantidade", async () => {
+    const user = userEvent.setup();
+    mostrar(<ClaudeBelowScoreCard project={projeto} detail={parado()} busy={false} />);
+    expect(screen.getByText("O site parou abaixo da nota 9, depois de 2 rodadas")).toBeInTheDocument();
+    const aviso = screen.getByRole("alert");
+    expect(aviso).toHaveTextContent("Faltam: texto (8) e acabamento (7).");
+    expect(aviso).toHaveTextContent("A média subiu de 7,5 para 8,3 em 2 rodadas.");
+    expect(aviso).toHaveTextContent("Ele não foi entregue");
+
+    await user.selectOptions(screen.getByLabelText("Rodadas a mais"), "2");
+    await user.click(botao("Rodar mais 2 rodadas"));
+    const confirmacao = await screen.findByRole("alertdialog");
+    expect(within(confirmacao).getByRole("heading")).toHaveTextContent("Rodar mais 2 rodadas de crítica e refino?");
+    expect(confirmacao).toHaveTextContent("O site é entregue assim que todas chegarem a 9");
+    expect(requestClaudeMoreRounds).not.toHaveBeenCalled();
+    await user.click(within(confirmacao).getByRole("button", { name: "Rodar e usar a assinatura" }));
+    await waitFor(() => expect(requestClaudeMoreRounds).toHaveBeenCalledWith("p1", 2));
+  });
+
+  it("entregar como está não usa o Claude, e a confirmação diz com quantos critérios abaixo o site sai", async () => {
+    const user = userEvent.setup();
+    mostrar(<ClaudeBelowScoreCard project={projeto} detail={detalhe({ ...parado(), generation: { enabled: false, reason: "A geração está desligada." } })} busy={false} />);
+    // Com a trava do gasto desligada, mais rodadas fica fora de alcance; a entrega, não.
+    expect(botao("Rodar mais 1 rodada")).toBeDisabled();
+    await user.click(botao("Entregar como está"));
+    const confirmacao = await screen.findByRole("alertdialog");
+    expect(confirmacao).toHaveTextContent("com 2 critérios abaixo de 9");
+    expect(confirmacao).toHaveTextContent("Isto não usa o Claude.");
+    await user.click(within(confirmacao).getByRole("button", { name: "Entregar como está" }));
+    await waitFor(() => expect(acceptClaudeSite).toHaveBeenCalledWith("p1"));
+  });
+
+  it("na aba, o site parado mostra a decisão no alto e a linha parada em Abaixo da nota", async () => {
+    fetchClaudeProject.mockResolvedValue(parado());
+    fetchClaudeStatus.mockResolvedValue(filaVazia);
+    mostrar(<ClaudePanel project={projeto} onGenerateBriefing={() => {}} onPushSite={() => {}} />);
+    expect(await screen.findByText("O site parou abaixo da nota 9, depois de 2 rodadas")).toBeInTheDocument();
+    expect(botao("Entregar como está")).toBeEnabled();
+    semBotao("Rodar o refino");
+    const linha = screen.getByRole("list", { name: "Andamento da criação do site" });
+    expect(within(linha).getByText("Abaixo da nota").closest("li")).toHaveTextContent("o site parou aqui e espera uma decisão");
+    // A tabela das notas por rodada mostra se as rodadas renderam.
+    expect(screen.getByRole("heading", { name: "Notas por rodada" })).toBeInTheDocument();
   });
 });
 
@@ -396,7 +514,7 @@ describe("as opções na revisão antes de gerar", () => {
     // O que cada seletor mostra marcado: o padrão, dizendo qual é, ou a escolha gravada.
     expect(await screen.findByRole("combobox", { name: "Modelo" })).toHaveTextContent("Padrão do painel (Opus 5.5)");
     expect(screen.getByRole("combobox", { name: "Esforço" })).toHaveTextContent("Padrão do painel (Alto)");
-    expect(screen.getByRole("combobox", { name: "Rodadas de crítica e refino" })).toHaveTextContent("Padrão do painel (2 rodadas)");
+    expect(screen.getByRole("combobox", { name: "Limite de rodadas de crítica e refino" })).toHaveTextContent("Padrão do painel (2 rodadas)");
     expect(screen.getByRole("combobox", { name: "Escolher a rota antes de gerar" })).toHaveTextContent("Padrão do painel (não)");
     expect(screen.getByRole("combobox", { name: "Direção de arte" })).toHaveTextContent("Ousada");
     expect(screen.getByRole("combobox", { name: "Movimento" })).toHaveTextContent("Padrão do painel (Expressivo)");
@@ -407,7 +525,7 @@ describe("as opções na revisão antes de gerar", () => {
 
     await user.click(botao("Gerar site"));
     const confirmacao = await screen.findByRole("alertdialog");
-    expect(confirmacao).toHaveTextContent("até 2 rodadas de crítica e refino");
+    expect(confirmacao).toHaveTextContent("até a crítica dar nota 9 em todos os critérios, no limite de 2 rodadas");
     expect(confirmacao).toHaveTextContent("esta confirmação vale para a sequência inteira, com modelo Opus 5.5 e esforço alto, os padrões do painel.");
     expect(confirmacao).toHaveTextContent("consome a assinatura");
     await user.click(within(confirmacao).getByRole("button", { name: "Gerar e usar a assinatura" }));
@@ -478,5 +596,33 @@ describe("a aba do Claude com o servidor de antes das rodadas", () => {
     expect(screen.getByRole("heading", { name: "Site" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Última crítica · rodada 1" })).toBeInTheDocument();
     expect(screen.queryByText("O painel precisa ser reiniciado")).toBeNull();
+  });
+
+  it("com o site criado, a aba se divide em quatro partes, e o briefing deixa de ficar no fim da tela", async () => {
+    const user = userEvent.setup();
+    fetchClaudeProject.mockResolvedValue(
+      detalhe({
+        site: site({ textos: { secoes: 5, perguntas: 7, semResposta: ["Entrega no meu bairro?"], lacunas: ["As formas de pagamento aceitas."] } }),
+        review: revisao({ projetos: ["cliente-1a2b"] }),
+      }),
+    );
+    fetchClaudeStatus.mockResolvedValue(filaVazia);
+    mostrar(<ClaudePanel project={projeto} onGenerateBriefing={() => {}} onPushSite={() => {}} />);
+
+    const partes = await screen.findByRole("group", { name: "Partes do site no Claude" });
+    expect(within(partes).getAllByRole("button").map((parte) => parte.textContent)).toEqual(["Site", "Ajustes", "Briefing", "Histórico"]);
+    expect(within(partes).getByRole("button", { name: "Site" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("heading", { name: "Última crítica · rodada 1" })).toBeVisible();
+
+    // O briefing e o que a criação descobriu que falta do cliente moram na parte deles.
+    await user.click(within(partes).getByRole("button", { name: "Briefing" }));
+    const faltas = screen.getByRole("region", { name: "O que este site ainda precisa do cliente" });
+    expect(faltas).toBeVisible();
+    expect(faltas).toHaveTextContent("As formas de pagamento aceitas.");
+    expect(faltas).toHaveTextContent("Entrega no meu bairro?");
+    expect(screen.getByRole("heading", { name: "Última crítica · rodada 1", hidden: true })).not.toBeVisible();
+
+    await user.click(within(partes).getByRole("button", { name: "Histórico" }));
+    expect(screen.getByRole("cell", { name: "crítica · rodada 1" })).toBeInTheDocument();
   });
 });

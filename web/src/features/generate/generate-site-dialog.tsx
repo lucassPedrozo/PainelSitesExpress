@@ -95,8 +95,9 @@ function GenerateSiteContent({
   const [escolhido, setEscolhido] = useState<GenerationEngine | null>(initialEngine);
 
   const claudeInstalado = claude.data?.installed === true;
-  const padrao: GenerationEngine =
-    semDrive || (claude.data?.defaultEngine === "claude" && claudeInstalado) ? "claude" : "lovable";
+  // O Lovable foi descontinuado: o Claude vem marcado, a não ser que as
+  // Configurações peçam o Lovable por nome.
+  const padrao: GenerationEngine = !semDrive && claude.data?.defaultEngine === "lovable" ? "lovable" : "claude";
   const engine = semDrive ? "claude" : (escolhido ?? padrao);
   /** Os dois à escolha só quando os dois servem a este projeto. */
   const haEscolha = !semDrive && claudeInstalado;

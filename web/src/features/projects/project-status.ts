@@ -28,6 +28,7 @@ export type ProjectStage =
   | "claude-failed"
   | "claude-approval"
   | "claude-paused"
+  | "claude-below-score"
   | "live"
   | "dev-failed"
   | "delivered-broken"
@@ -67,6 +68,7 @@ export const stageOrder: ProjectStage[] = [
   "claude-failed",
   "claude-approval",
   "claude-paused",
+  "claude-below-score",
   "live",
   "dev-failed",
   "delivered-broken",
@@ -110,6 +112,7 @@ export const stageLabels: Record<ProjectStage, string> = {
   "claude-failed": "Geração falhou",
   "claude-approval": "Direção para aprovar",
   "claude-paused": "Site para continuar",
+  "claude-below-score": "Abaixo da nota",
   live: "No ar",
   "dev-failed": "Prévia falhou",
   "delivered-broken": "Link entregue caiu",
@@ -151,6 +154,7 @@ export const isClaudeSite = (site: Generation | undefined): boolean => site?.eng
 /** As etapas do motor Claude, na língua de quem opera. */
 const claudeStageLabels: Record<string, string> = {
   direcao: "direção criativa",
+  textos: "textos",
   geracao: "geração",
   revisao: "revisão",
   critica: "crítica",
@@ -363,6 +367,17 @@ export function projectStatus(project: Project): ProjectStatus {
         semBriefing
           ? "O Claude não entregou um briefing aceito. Veja o erro e peça de novo."
           : "A geração do site falhou. Veja o erro antes de pedir de novo.",
+        true,
+      );
+    }
+    // O limite de rodadas chegou e a última crítica não deu a nota mínima: o
+    // site não é entregue sozinho. Sem isto o card voltaria a "Briefing para
+    // revisar", e a única saída à vista seria gerar outro site do zero.
+    if (claude.site?.belowScore || claude.site?.phase === "abaixo_da_nota") {
+      const nota = claude.site.minScore ?? 9;
+      return status(
+        "claude-below-score",
+        `As rodadas de crítica e refino chegaram ao limite e o site ainda não tem nota ${nota} em todos os critérios. Decida: mais rodadas, ou a entrega como está.`,
         true,
       );
     }

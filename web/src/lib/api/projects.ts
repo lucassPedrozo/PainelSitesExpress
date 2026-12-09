@@ -47,6 +47,10 @@ export type Project = {
    * sabe — a busca falhou, ou o projeto não é de site.
    */
   hasSite?: boolean | null;
+  /** Só nos do painel: o site é a cópia fiel de outro. */
+  copy?: SiteCopySummary | null;
+  /** Só nos do painel: o conteúdo de outro site, extraído para servir de material. */
+  extraction?: SiteExtractionSummary | null;
   /** Nome da pasta no Drive. Nunca muda pelo painel: o acesso é só de leitura. */
   name: string;
   /** Apelido dado aqui no painel, quando a pasta nasceu sem nome útil. */
@@ -80,6 +84,10 @@ export type Project = {
   domain: string | null;
   /** Quantas coletas existem deste domínio, contando esta. */
   domainCollections: number;
+  /** Outra coleta do mesmo domínio chegou antes desta (as ocultas não contam). */
+  duplicate: boolean;
+  /** Chegou e ninguém da equipe abriu ainda: a bolinha amarela da lista. */
+  isNew: boolean;
   /**
    * Só nas coletas sem site: o site do mesmo domínio registrado em outra
    * coleta (o cliente mandou o material mais de uma vez). `null` ou ausente
@@ -331,6 +339,150 @@ export const pushSiteToGitHub = (
   input: { sourcePath: string; repoName?: string; private?: boolean; publishPreview: boolean },
 ) => send<PushSiteResult>("POST", `/api/projects/${projectId}/repository`, input);
 
+/* ------------------------------------------------------------------ *
+ * Cópia fiel de um site
+ * ------------------------------------------------------------------ */
+
+export type SiteCopyState = "running" | "done" | "failed" | "canceled" | "interrupted";
+
+export type SiteCopySummary = {
+  state: SiteCopyState;
+  origin: "url" | "files";
+  url: string | null;
+  identical: boolean | null;
+  fidelity: number | null;
+  /** Formulários que dependiam do servidor antigo. */
+  forms: number;
+};
+
+export type SiteCopyScreen = {
+  pagina: string;
+  dispositivo: "computador" | "celular";
+  /** De 0 a 1, sem contar o que muda sozinho no original. */
+  igual: number;
+  variavel: number;
+  alturaOriginal: number;
+  alturaCopia: number;
+  nome: string;
+  imagens: { original: string; copia: string; diferenca: string };
+};
+
+export type SiteCopyComparison = {
+  fidelidade: number;
+  identica: boolean;
+  telas: SiteCopyScreen[];
+  paginasComparadas: number;
+  paginasNoTotal: number;
+  /** O que a cópia ainda pede ao site original. */
+  dependencias: string[];
+  /** O que a cópia pede e não existe nela. */
+  faltando: string[];
+  errosNovos: string[];
+  previa: { igual: number; ok: boolean } | null;
+  /** A comparação não rodou; a cópia vale mesmo assim. */
+  erro?: string;
+};
+
+export type SiteCopyCapture = {
+  paginasCopiadas?: number;
+  arquivos: number;
+  bytes: number;
+  limitada?: string[];
+  naoAbriram?: Array<{ endereco: string; status: number | null }>;
+  naoBaixados?: string[];
+  grandesDemais?: string[];
+  formularios?: Array<{ pagina: string; nome: string | null; tipo: "envio" | "busca" | "login" }>;
+  scriptsDeFora?: string[];
+  linksParaOOriginal?: string[];
+  avisos?: string[];
+  ignorados?: Array<{ reason: string; count: number }>;
+  kind?: "build" | "static";
+};
+
+export type SiteCopy = {
+  origin: "url" | "files";
+  url: string | null;
+  signature: boolean;
+  state: SiteCopyState;
+  startedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+  progress?: { fase: string; paginas: number; arquivos: number; bytes: number; atual: string | null };
+  report: {
+    capture: SiteCopyCapture;
+    comparison: (SiteCopyComparison | { erro: string }) | null;
+    comparacaoIndisponivel?: "build" | "sem-endereco";
+  } | null;
+};
+
+export const fetchSiteCopy = (projectId: string) =>
+  get<{ copy: SiteCopy | null }>(`/api/projects/${projectId}/copy`);
+
+/** Começa a cópia e responde logo: o andamento vem pelo `fetchSiteCopy`. */
+export const startSiteCopy = (
+  projectId: string,
+  input:
+    | { origin: "url"; url: string; signature: boolean }
+    | { origin: "files"; sourcePath: string; url?: string; signature: boolean },
+) => send<{ copy: SiteCopy | null }>("POST", `/api/projects/${projectId}/copy`, input);
+
+export const cancelSiteCopy = (projectId: string) =>
+  send<null>("DELETE", `/api/projects/${projectId}/copy`);
+
+/* ------------------------------------------------------------------ *
+ * Conteúdo de um site, para servir de material a um site novo
+ * ------------------------------------------------------------------ */
+
+export type SiteExtractionState = SiteCopyState;
+
+export type SiteExtractionSummary = {
+  state: SiteExtractionState;
+  url: string | null;
+  pages: number | null;
+  images: number | null;
+};
+
+export type SiteExtractionReport = {
+  titulo: string;
+  paginas: Array<{ titulo: string; endereco: string; arquivo: string }>;
+  imagens: number;
+  documentos: number;
+  bytes: number;
+  limitada: Array<"paginas" | "imagens" | "documentos" | "tamanho">;
+  paginasDeFora: number;
+  naoAbriram: Array<{ endereco: string; status: number | null }>;
+  imagensNaoBaixadas: string[];
+  imagensPequenas: number;
+  documentosNaoBaixados: string[];
+  logo: string | null;
+  contatos: { telefones: number; whatsapp: number; emails: number; redes: number };
+  amostras: string[];
+};
+
+export type SiteExtraction = {
+  url: string;
+  state: SiteExtractionState;
+  startedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+  progress?: { fase: string; paginas: number; imagens: number; atual: string | null };
+  report: SiteExtractionReport | null;
+  /** A pasta do projeto que recebeu o conteúdo. */
+  folder?: string;
+  samples?: Array<{ name: string; thumbnail: string }>;
+  logo?: { name: string; thumbnail: string } | null;
+};
+
+export const fetchSiteExtraction = (projectId: string) =>
+  get<{ extraction: SiteExtraction | null }>(`/api/projects/${projectId}/extraction`);
+
+/** Começa a extração e responde logo: o andamento vem pelo `fetchSiteExtraction`. */
+export const startSiteExtraction = (projectId: string, input: { url: string }) =>
+  send<{ extraction: SiteExtraction | null }>("POST", `/api/projects/${projectId}/extraction`, input);
+
+export const cancelSiteExtraction = (projectId: string) =>
+  send<null>("DELETE", `/api/projects/${projectId}/extraction`);
+
 export const fetchProjectBrief = (projectId: string) =>
   get<ProjectBrief>(`/api/projects/${projectId}/brief`);
 
@@ -338,6 +490,10 @@ export const setProjectTags = (projectId: string, tagIds: string[]) =>
   send<{ tagIds: string[] }>("PUT", `/api/projects/${projectId}/tags`, {
     tagIds,
   });
+
+/** Alguém abriu o projeto: ele deixa de ser novo para a equipe inteira. */
+export const markProjectOpened = (projectId: string) =>
+  send<{ opened: { at: string; by: string | null } }>("POST", `/api/projects/${projectId}/opened`);
 
 /** Corrige domínio, data, etapa, nome, responsável e observação; só os campos enviados mudam. */
 export const updateProjectDetails = (projectId: string, patch: ProjectDetailsPatch) =>

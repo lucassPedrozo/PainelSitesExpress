@@ -85,6 +85,24 @@ describe("progressOf", () => {
     expect(modelo.href).toBe("https://gh/run/1");
   });
 
+  it("concluída no GitHub, falta a pasta confirmar: não diz que está começando", () => {
+    const modelo = progressOf(
+      projeto({
+        generations: [
+          geracao({
+            agentState: "done",
+            devArea: {
+              state: "publishing",
+              lastRun: { at: "2026-09-24T13:00:00Z", status: "success", runUrl: "https://gh/run/1", sha: "abc" },
+            },
+          }),
+        ],
+      }),
+    );
+    expect(modelo?.kind === "run" && modelo.step).toBe("Conferindo a versão na pasta…");
+    expect(modelo?.kind === "run" && modelo.fraction).toBe(1);
+  });
+
   it("a publicação no domínio do cliente vem primeiro", () => {
     const modelo = progressOf(
       projeto({

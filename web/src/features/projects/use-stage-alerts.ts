@@ -59,6 +59,9 @@ export function stageAlerts(
       } else if (stage === "claude-paused") {
         // A sequência não seguiu sozinha: o site espera alguém mandar continuar.
         alerts.push({ projectId: project.id, title: `Site para continuar: ${nome}`, body: detail, tone: "warning" });
+      } else if (stage === "claude-below-score") {
+        // O limite de rodadas chegou sem a nota: o site espera uma decisão.
+        alerts.push({ projectId: project.id, title: `Site abaixo da nota: ${nome}`, body: detail, tone: "warning" });
       } else if (stage === "claude-brief-refused") {
         alerts.push({ projectId: project.id, title: `Briefing recusado: ${nome}`, body: detail, tone: "warning" });
       } else if (stage === "claude-brief-ready") {

@@ -27,10 +27,14 @@ export type ClaudeEffort = "low" | "medium" | "high" | "xhigh" | "max";
 export type ClaudePipelinePhase =
   | "direcao"
   | "aprovacao"
+  /** A auditoria do material e a redação dos textos do site, antes de qualquer seção ser construída. */
+  | "textos"
   | "geracao"
   | "revisao"
   | "critica"
   | "refino"
+  /** O limite de rodadas chegou sem a nota mínima: o site espera uma pessoa. */
+  | "abaixo_da_nota"
   | "entregue";
 
 /** O pedido que faz o site andar — o que "Continuar" põe na fila. */
@@ -103,6 +107,14 @@ export type ClaudeSummary = {
     rounds: number | null;
     /** O que "Continuar" poria na fila; `null` quando não há o que continuar. */
     next: ClaudeNextStep | null;
+    /**
+     * O limite de rodadas chegou e a última crítica não deu a nota mínima: o
+     * site não foi entregue e espera uma pessoa (mais rodadas, ou a entrega
+     * como está). Ausente nos resumos gravados antes de a regra existir.
+     */
+    belowScore?: boolean;
+    /** A nota que cada critério da crítica precisa atingir para o site ser entregue. */
+    minScore?: number | null;
     checkedAt: string;
   } | null;
   lastRun: {
@@ -209,6 +221,33 @@ export type ClaudeRun = {
   slug: string | null;
 };
 
+/** Os tokens de uma execução, como o Claude Code os informa. `output` já inclui o raciocínio. */
+export type ClaudeUsageTokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
+
+/**
+ * O que uma execução terminada consumiu. O registro é do projeto e não sai
+ * junto com as execuções antigas: o total vale desde a primeira.
+ */
+export type ClaudeUsageEntry = {
+  runId: string;
+  at: string;
+  type: ClaudeRequestType | string;
+  status: ClaudeRunStatus | string;
+  by: string | null;
+  /** ESTIMATIVA DO CLAUDE CODE, a preço de API; o consumo de verdade sai da assinatura. */
+  costUsd: number | null;
+  /** `null` nas execuções antigas cujo stream não estava mais em disco. */
+  tokens: ClaudeUsageTokens | null;
+  durationMs: number | null;
+  turns: number | null;
+  model: string | null;
+};
+
+/** A cotação que converte a estimativa para reais: a fixada nas Configurações ou a do dia. */
+export type ClaudeExchange = { brlPerUsd: number; source: "settings" | "awesomeapi"; at: string };
+
+export type ClaudeUsage = { entries: ClaudeUsageEntry[]; exchange: ClaudeExchange | null };
+
 /**
  * As opções do site, gravadas no próprio briefing. Nas de criação (rodadas,
  * direção de arte, movimento, rota), `null` é "o padrão do painel".
@@ -257,11 +296,26 @@ export type ClaudeOptions = {
 
 /** O briefing do motor. Só os campos que a tela edita têm tipo; o resto passa adiante. */
 export type ClaudeBriefing = {
-  empresa?: { nome?: string; ramo?: string; cidade?: string; fundacao?: number | string; descricao?: string };
+  empresa?: {
+    nome?: string;
+    razao_social?: string;
+    cnpj?: string;
+    ramo?: string;
+    cidade?: string;
+    area_atendida?: string;
+    fundacao?: number | string;
+    descricao?: string;
+    /** O site atual do cliente, quando ele já tem um. */
+    site?: string;
+  };
   objetivo?: string;
   publico?: string;
   diferenciais?: string[];
+  /** Fatos que o visitante pode conferir: registro profissional, certificação, cliente com nome. */
+  provas?: string[];
   servicos?: Array<{ nome?: string; descricao?: string; preco?: string }>;
+  /** Como o cliente pede, contrata e recebe. */
+  como_funciona?: string;
   sobre?: string;
   contato?: {
     whatsapp?: string;
@@ -269,6 +323,7 @@ export type ClaudeBriefing = {
     email?: string;
     endereco?: string;
     horario?: string;
+    pagamento?: string;
     instagram?: string;
   };
   tom_desejado?: string;
@@ -307,7 +362,7 @@ export type ClaudeReview = {
 
 export type ClaudeStage = {
   n: number;
-  /** `direcao`, `geracao`, `revisao`, `critica`, `refino` ou `ajuste`. */
+  /** `direcao`, `textos`, `geracao`, `revisao`, `critica`, `refino` ou `ajuste`. */
   etapa: string;
   /** Só na crítica e no refino: a rodada a que a etapa pertence. */
   rodada: number | null;
@@ -321,6 +376,8 @@ export type ClaudeStage = {
   inicio: string;
   fim: string | null;
   pedido: string | null;
+  /** Ajuste livre: o pedido passou por cima das regras de desenho do motor. Ausente nos motores de antes disso. */
+  livre?: boolean;
   motivoFalha: string | null;
 };
 
@@ -329,10 +386,16 @@ export type ClaudeCritique = {
   rodada: number;
   veredito: "refinar" | "aprovado";
   resumo: string;
-  /** De 0 a 10 por critério; a partir de 8 o critério não pede mais trabalho. */
+  /** De 0 a 10 por critério; o site é entregue quando todos atingem a nota mínima (`ClaudeSite.notaMinima`). */
   notas: Record<string, number>;
+  /** A média das notas, com uma casa. Ausente nos pareceres lidos por um motor de antes dela. */
+  media?: number;
+  /** O que falta ao site e só o cliente tem: não pesa nas notas, e vira a lista do que pedir a ele. */
+  pedirAoCliente?: string[];
   problemas: Array<{
     gravidade: "grave" | "media" | "leve";
+    /** O critério que o problema derruba. Ausente nos pareceres de antes de 2026-12-01. */
+    criterio?: string;
     /** A seção e, se for o caso, a largura em que aparece. */
     onde: string;
     problema: string;
@@ -350,8 +413,18 @@ export type ClaudeSite = {
   etapaAberta: string | null;
   aguardandoAprovacao: boolean;
   entregue: boolean;
-  /** Quantas rodadas o site tem, em qual está e em que fase. */
-  pipeline: { rodadas: number; rodada: number; fase: ClaudePipelinePhase };
+  /** O limite de rodadas do site, em qual ele está, em que fase, e a nota que a crítica precisa dar. */
+  pipeline: { rodadas: number; rodada: number; fase: ClaudePipelinePhase; notaMinima?: number };
+  /** O limite de rodadas chegou sem a nota mínima: o site espera uma pessoa. */
+  abaixoDaNota?: boolean;
+  /** A nota que cada critério precisa atingir para o site ser entregue. */
+  notaMinima?: number;
+  /** Entregue abaixo da nota, por decisão de uma pessoa: quando, em que rodada e com que notas. */
+  aceito?: { em: string; rodada: number; notas: Record<string, number> } | null;
+  /** As notas de cada rodada de crítica, da primeira à última. */
+  evolucao?: Array<{ rodada: number; veredito: string; media: number; menor: number; notas: Record<string, number> }>;
+  /** O roteiro de textos: as perguntas do visitante que o material não responde e o que pedir ao cliente. */
+  textos?: { secoes: number; perguntas: number; semResposta: string[]; lacunas: string[] } | null;
   /** O que "Continuar" poria na fila; `null` quando não há o que continuar. */
   proximo: ClaudeNextStep | null;
   /** O parecer da rodada mais recente; `null` antes da primeira crítica. */
@@ -372,6 +445,11 @@ export type ClaudeSite = {
   temDist: boolean;
   /** Nomes dos arquivos das capturas, para `claudeImageUrl`. */
   telas: string[];
+  /**
+   * A versão de cada captura (quando o arquivo mudou), para o endereço da
+   * imagem mudar junto: o motor fotografa de novo com os mesmos nomes.
+   */
+  telasVersoes?: Record<string, number>;
   /**
    * O site aceita várias páginas: um ajuste pode criar, tirar ou dividir
    * páginas. Ausente em um motor de antes de o painel deixar mudar isso.
@@ -506,6 +584,14 @@ export const discardInterruptedClaudeRun = (itemId: string) =>
 
 export const fetchClaudeProject = (projectId: string) => get<ClaudeProjectDetail>(base(projectId));
 
+export const fetchClaudeUsage = (projectId: string) => get<ClaudeUsage>(`${base(projectId)}/usage`);
+
+/** O consumo de todos os projetos desde um instante (o começo do mês de quem olha). */
+export const fetchClaudeUsageSince = (desde: string) =>
+  get<{ entries: Array<ClaudeUsageEntry & { projectId: string }>; exchange: ClaudeExchange | null }>(
+    `/api/claude/usage?desde=${encodeURIComponent(desde)}`,
+  );
+
 export const fetchClaudeMaterial = (projectId: string, refresh = false) =>
   get<ClaudeMaterial>(`${base(projectId)}/material${refresh ? "?refresh=1" : ""}`);
 
@@ -587,18 +673,21 @@ export const setClaudeSiteType = (projectId: string, multiplasPaginas: boolean) 
     multiplas_paginas: multiplasPaginas,
   });
 
-/** Pede um ajuste no site gerado. CONSOME A ASSINATURA. */
+/**
+ * Pede um ajuste no site gerado. CONSOME A ASSINATURA. `livre`: o pedido passa
+ * por cima das regras de desenho do motor (cores, fontes, movimento, estilo).
+ */
 export const adjustClaudeSite = (
   projectId: string,
   pedido: string,
-  anexos?: ClaudeAdjustAttachments,
-  escolhas: ClaudeRequestChoices = {},
+  { anexos, escolhas = {}, livre = false }: { anexos?: ClaudeAdjustAttachments; escolhas?: ClaudeRequestChoices; livre?: boolean } = {},
 ) =>
   send<{ item: ClaudeQueueItem }>("POST", `${base(projectId)}/adjust`, {
     ...escolhas,
     pedido,
     confirm: true,
     ...(anexos ? { anexos } : {}),
+    ...(livre ? { livre: true } : {}),
   });
 
 /** Uma imagem guardada no painel para acompanhar um pedido de ajuste. */
@@ -624,6 +713,48 @@ export const removeClaudeAttachment = (projectId: string, draft: string, file: s
   send<null>("DELETE", attachmentsUrl(projectId, { draft, file }));
 
 /**
+ * Um dos arquivos do projeto: o que fica no painel para todos os ajustes
+ * seguintes, do motor ou de um site de repositório. Um Word chega como o
+ * texto e as imagens de dentro, todos com o mesmo `original`.
+ */
+export type ProjectFileForAdjustments = {
+  /** Onde ficou, com nome de disco. */
+  path: string;
+  /** O caminho com que foi enviado (numa pasta, a partir dela). */
+  original: string;
+  size: number;
+  type: string;
+  addedAt: string;
+  converted: boolean;
+  /** Chegou depois do último ajuste. */
+  isNew: boolean;
+};
+
+export type ProjectFilesForAdjustments = {
+  files: ProjectFileForAdjustments[];
+  lastAdjustment: string | null;
+  totalBytes: number;
+};
+
+const projectFilesUrl = (projectId: string, query?: Record<string, string>) =>
+  `/api/projects/${projectId}/files-for-adjustments${query ? `?${new URLSearchParams(query)}` : ""}`;
+
+export const fetchProjectFilesForAdjustments = (projectId: string) =>
+  get<ProjectFilesForAdjustments>(projectFilesUrl(projectId));
+
+/** Sobe um arquivo para os arquivos do projeto, no caminho com que veio; o corpo vai cru. Não usa o Claude. */
+export const uploadProjectFileForAdjustments = (projectId: string, path: string, file: File) =>
+  request<{ files: Array<{ path: string; original: string; size: number }> }>(projectFilesUrl(projectId, { path }), {
+    method: "PUT",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: file,
+  });
+
+/** Tira um arquivo, ou uma pasta inteira, pelo caminho com que veio. */
+export const removeProjectFileForAdjustments = (projectId: string, path: string) =>
+  send<{ removed: number }>("DELETE", projectFilesUrl(projectId, { path }));
+
+/**
  * Põe na fila o passo que o site espera: a continuação de uma etapa aberta, a
  * crítica ou o refino — `item.tipo` diz qual. CONSOME A ASSINATURA.
  */
@@ -647,6 +778,17 @@ export const chooseClaudeRoute = (projectId: string, rota: number) =>
     rota,
     confirm: true,
   });
+
+/**
+ * O site parou abaixo da nota mínima, no limite de rodadas: acrescenta rodadas
+ * e põe o refino na fila. CONSOME A ASSINATURA.
+ */
+export const requestClaudeMoreRounds = (projectId: string, rodadas = 1) =>
+  send<{ site: ClaudeSite; item: ClaudeQueueItem }>("POST", `${base(projectId)}/rounds`, { rodadas, confirm: true });
+
+/** O site parou abaixo da nota mínima: entrega como está, por decisão de quem clica. Não gasta. */
+export const acceptClaudeSite = (projectId: string) =>
+  send<{ site: ClaudeSite }>("POST", `${base(projectId)}/accept`, {});
 
 /** Fecha como falha a etapa que ficou aberta. Não gasta. */
 export const abortClaudeStage = (projectId: string, motivo = "") =>

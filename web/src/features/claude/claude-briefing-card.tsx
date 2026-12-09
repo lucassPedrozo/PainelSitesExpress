@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronRight, CircleAlert, FileSearch, ImageOff, Loader2, Save, TriangleAlert } from "lucide-react";
+import { ChevronRight, CircleAlert, Copy, FileSearch, ImageOff, Loader2, Save, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import type {
   ClaudeBriefing,
@@ -32,6 +32,7 @@ import { requestNotificationPermission } from "@/lib/notifications";
 import { cn } from "@/lib/utils";
 import { BriefingEditor } from "./briefing-editor";
 import { sameBriefing } from "./briefing-fields";
+import { briefingGaps, citedSites, gapsMessage } from "./briefing-gaps";
 import { OptionLabel, OptionSelect, RunChoicesFields } from "./claude-option-fields";
 import {
   ART_DIRECTIONS,
@@ -64,6 +65,12 @@ import { ConfirmClaudeDialog } from "./claude-shared";
 import { claudeBlock, errorMessage } from "./claude-text";
 import { useClaudeOptions, useClaudeRefresh } from "./use-claude";
 import { ClaudeIcon } from "@/components/brand-icons";
+
+/**
+ * O campo de skills fica escondido desde 2026-12-07: o motor deixou de aplicá-las (como texto cortado, nenhuma skill de
+ * design funcionava, e uma skill em todo site vira o molde seguinte). O código fica, para voltar se o motor voltar.
+ */
+const MOSTRAR_SKILLS = false;
 
 /** O ensaio de "Conferir": o plano que o motor devolveu e o comando que rodaria. */
 type Conferido = {
@@ -304,6 +311,8 @@ export function ClaudeBriefingCard({
         </div>
       )}
 
+      {review.existe && review.erros.length === 0 && !escrevendo && <ClientRequests briefing={rascunho} />}
+
       {/* Com espaço, os campos à esquerda e, ao lado, o que acompanha o briefing:
           as fotos citadas e as opções do site. */}
       <div className={cn("grid items-start gap-x-8 gap-y-4", review.existe && "@4xl:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]")}>
@@ -503,14 +512,77 @@ export function ClaudeBriefingCard({
       >
         {jaTemSite
           ? "O site que já existe continua como está, e um novo é criado a partir deste briefing."
-          : "O Claude define a direção criativa, escreve o site e revisa o resultado."}{" "}
-        Depois o site passa por até {roundsLabel(rodadas)} de crítica e refino, cada passo numa execução que o
-        painel põe na fila sozinho: esta confirmação vale para a sequência inteira
+          : "O Claude define a direção criativa, escreve os textos, constrói o site e revisa o resultado."}{" "}
+        Depois o site passa por rodadas de crítica e refino até a crítica dar nota 9 em todos os critérios, no limite
+        de {roundsLabel(rodadas)}, cada passo numa execução que o painel põe na fila sozinho: esta confirmação vale
+        para a sequência inteira
         {atuais && opcoesDoProjeto.data && `, com ${choicesSentence(atuais, opcoesDoProjeto.data.defaults)}`}.{" "}
         {escolherRota
           ? "Antes de o site ser escrito, a criação para na direção criativa e espera você aprovar a rota ou escolher outra."
           : "O painel acompanha e avisa quando o site for entregue."}
       </ConfirmClaudeDialog>
+    </section>
+  );
+}
+
+/**
+ * O que pedir ao cliente antes de gerar: o material que falta e que mais muda o
+ * site, com a mensagem pronta para mandar. Acompanha o rascunho: preencher um
+ * campo tira o item da lista na hora.
+ */
+function ClientRequests({ briefing }: { briefing: ClaudeBriefing }) {
+  const faltas = briefingGaps(briefing);
+  const sites = citedSites(briefing);
+  if (!faltas.length && !sites.length) return null;
+  const altas = faltas.filter((item) => item.peso === "alto");
+  const copiar = async () => {
+    try {
+      await navigator.clipboard.writeText(gapsMessage(briefing, faltas));
+      toast.success("Mensagem copiada", { description: "Cole no WhatsApp ou no e-mail do cliente." });
+    } catch {
+      toast.error("Não foi possível copiar", { description: "Copie a lista à mão." });
+    }
+  };
+  return (
+    <section aria-label="O que pedir ao cliente" className="space-y-2 rounded-lg border bg-muted/30 p-3 text-xs">
+      {faltas.length > 0 && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-medium">O que pedir ao cliente</h3>
+            {altas.length > 0 ? (
+              <Badge variant="warning">{pluralize(altas.length, "item", "itens")} que {plural(altas.length, "muda", "mudam")} o site</Badge>
+            ) : (
+              <Badge variant="secondary">{pluralize(faltas.length, "item", "itens")}</Badge>
+            )}
+            <Button variant="outline" size="sm" className="ml-auto" onClick={() => void copiar()}>
+              <Copy />
+              Copiar mensagem
+            </Button>
+          </div>
+          <p className="text-muted-foreground">
+            O Claude não inventa o que o cliente não mandou: com pouco material, o site sai curto. O que mais muda o
+            resultado vem primeiro.
+          </p>
+          <ul className="space-y-1.5">
+            {faltas.map((item) => (
+              <li key={item.key} className="flex gap-2">
+                <span aria-hidden="true" className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", item.peso === "alto" ? "bg-warning" : "bg-muted-foreground/40")} />
+                <span>
+                  <span className={cn(item.peso === "alto" && "font-medium text-foreground")}>{item.pedir}</span>{" "}
+                  <span className="text-muted-foreground">{item.efeito}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {sites.length > 0 && (
+        <p className={cn("text-muted-foreground", faltas.length > 0 && "border-t pt-2")}>
+          <span className="font-medium text-foreground">O briefing cita {sites.join(", ")}.</span> Se for o site atual
+          do cliente, ele pode ter o que falta aqui (catálogo, preços, fotos, cidade): use “Extrair o conteúdo de um
+          site”, no menu do projeto, antes de gerar. Na direção criativa, o Claude olha esse endereço como referência.
+        </p>
+      )}
     </section>
   );
 }
@@ -566,7 +638,7 @@ function AdvancedOptions({
       <div className="grid gap-x-4 gap-y-3 @lg:grid-cols-2">
         <OptionSelect
           id="claude-opcoes-rodadas"
-          label="Rodadas de crítica e refino"
+          label="Limite de rodadas de crítica e refino"
           value={opcoes.rodadas === null ? null : String(opcoes.rodadas)}
           onChange={(valor) => onChange({ rodadas: valor === null ? null : Number(valor) })}
           defaultText={roundsLabel(padroes.rodadas)}
@@ -633,7 +705,7 @@ function AdvancedOptions({
         </div>
       </div>
 
-      {skillsDisponiveis.length > 0 && (
+      {MOSTRAR_SKILLS && skillsDisponiveis.length > 0 && (
         <div className="space-y-1.5">
           <p className="text-xs text-muted-foreground">Skills · até {maxSkills} por site</p>
           <div className="flex flex-wrap gap-x-4 gap-y-1.5">

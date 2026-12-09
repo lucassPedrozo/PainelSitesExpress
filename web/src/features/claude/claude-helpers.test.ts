@@ -39,6 +39,11 @@ import {
 import {
   critiqueGroups,
   critiqueScores,
+  formatScore,
+  minScoreOf,
+  scoreRounds,
+  scoreTrend,
+  scoresAverage,
   pipelineNote,
   pipelineSteps,
   problemsSummary,
@@ -108,6 +113,7 @@ describe("briefing como campos de formulário", () => {
     expect(doSite?.fields.map((campo) => campo.path)).toEqual([
       "objetivo",
       "publico",
+      "como_funciona",
       "sobre",
       "tom_desejado",
       "personalidade",
@@ -404,60 +410,79 @@ const parecer = (over: Partial<ClaudeCritique> = {}): ClaudeCritique => ({
 });
 
 describe("a linha da criação e a última crítica", () => {
-  const linha = (pipeline: { rodadas: number; rodada: number; fase: Parameters<typeof pipelineSteps>[0]["fase"] }, critica: ClaudeCritique | null = null) =>
-    pipelineSteps(pipeline, critica).map((passo) => `${passo.label}:${passo.state}`);
+  type Pipeline = Parameters<typeof pipelineSteps>[0];
+  const linha = (pipeline: Pipeline, critica: ClaudeCritique | null = null, opcoes: Parameters<typeof pipelineSteps>[2] = {}) =>
+    pipelineSteps(pipeline, critica, opcoes).map((passo) => `${passo.label}:${passo.state}`);
 
-  it("mostra onde o site está, do briefing à entrega, com a crítica e o refino de cada rodada", () => {
-    expect(linha({ rodadas: 2, rodada: 1, fase: "refino" }, parecer())).toEqual([
+  it("mostra onde o site está, do briefing à entrega: os textos antes da geração e só as rodadas que já começaram", () => {
+    expect(linha({ rodadas: 5, rodada: 1, fase: "refino" }, parecer())).toEqual([
       "Direção:done",
+      "Textos:done",
       "Geração:done",
       "Revisão:done",
       "Crítica 1:done",
       "Refino 1:current",
-      "Crítica 2:todo",
-      "Refino 2:todo",
       "Entregue:todo",
     ]);
-    expect(linha({ rodadas: 1, rodada: 0, fase: "geracao" })).toEqual([
+    // A segunda crítica rodando: o refino dela ainda não existe, e as rodadas até o limite não são prometidas.
+    expect(linha({ rodadas: 5, rodada: 2, fase: "critica" }, parecer()).slice(4)).toEqual([
+      "Crítica 1:done",
+      "Refino 1:done",
+      "Crítica 2:current",
+      "Entregue:todo",
+    ]);
+    // Antes das rodadas elas são uma etapa só: não se sabe quantas o site vai precisar.
+    expect(linha({ rodadas: 5, rodada: 0, fase: "textos" })).toEqual([
       "Direção:done",
-      "Geração:current",
+      "Textos:current",
+      "Geração:todo",
       "Revisão:todo",
-      "Crítica 1:todo",
-      "Refino 1:todo",
+      "Crítica e refino:todo",
       "Entregue:todo",
     ]);
     // Esperando aprovação, o site está na direção — e o passo diz o que espera.
     expect(linha({ rodadas: 1, rodada: 0, fase: "aprovacao" }).slice(0, 2)).toEqual([
       "Direção · esperando aprovação:current",
-      "Geração:todo",
+      "Textos:todo",
     ]);
-    // Site de antes das rodadas: a revisão é o fim.
-    expect(linha({ rodadas: 0, rodada: 0, fase: "entregue" })).toEqual(["Direção:done", "Geração:done", "Revisão:done", "Entregue:done"]);
-  });
-
-  it("entregue antes da última rodada: o que a crítica dispensou não aparece como feito", () => {
-    const aprovou = parecer({ veredito: "aprovado", problemas: [] });
-    expect(linha({ rodadas: 2, rodada: 1, fase: "entregue" }, aprovou)).toEqual([
+    // Site gerado antes de a etapa de textos existir, e de antes das rodadas: a revisão é o fim.
+    expect(linha({ rodadas: 0, rodada: 0, fase: "entregue" }, null, { semTextos: true })).toEqual([
       "Direção:done",
       "Geração:done",
       "Revisão:done",
-      "Crítica 1:done",
-      "Refino 1:skipped",
-      "Crítica 2:skipped",
-      "Refino 2:skipped",
       "Entregue:done",
     ]);
-    expect(pipelineNote({ rodadas: 2, rodada: 1, fase: "entregue" }, aprovou)).toMatch(/rodada 1 aprovou o site.*rodadas seguintes/);
-    expect(pipelineNote({ rodadas: 1, rodada: 1, fase: "entregue" }, aprovou)).toMatch(/o refino dela não foi necessário/);
-
-    // Todas as rodadas feitas: a última crítica pediu refino, e ele rodou.
-    const completo = parecer({ rodada: 2 });
-    expect(linha({ rodadas: 2, rodada: 2, fase: "entregue" }, completo).every((passo) => passo.endsWith(":done"))).toBe(true);
-    expect(pipelineNote({ rodadas: 2, rodada: 2, fase: "entregue" }, completo)).toBeNull();
-    expect(pipelineNote({ rodadas: 2, rodada: 1, fase: "refino" }, parecer())).toBeNull();
   });
 
-  it("as notas na ordem do motor, com a de aprovação em 8 dita por extenso", () => {
+  it("o site só é entregue com a nota: aprovado, a linha fecha na crítica; no limite sem a nota, ela para à espera de alguém", () => {
+    const aprovou = parecer({ veredito: "aprovado", rodada: 2, problemas: [] });
+    expect(linha({ rodadas: 5, rodada: 2, fase: "entregue" }, aprovou).slice(4)).toEqual([
+      "Crítica 1:done",
+      "Refino 1:done",
+      "Crítica 2:done",
+      "Entregue:done",
+    ]);
+    expect(pipelineNote({ rodadas: 5, rodada: 2, fase: "entregue", notaMinima: 9 }, aprovou)).toBe(
+      "A crítica da rodada 2 deu nota 9 ou mais em todos os critérios: o site foi entregue.",
+    );
+
+    const parou = linha({ rodadas: 2, rodada: 2, fase: "abaixo_da_nota" }, parecer({ rodada: 2 }));
+    expect(parou.slice(4)).toEqual(["Crítica 1:done", "Refino 1:done", "Crítica 2:done", "Abaixo da nota:blocked", "Entregue:todo"]);
+    expect(pipelineNote({ rodadas: 2, rodada: 2, fase: "abaixo_da_nota" }, parecer({ rodada: 2 }))).toBe(
+      "As 2 rodadas do limite terminaram sem nota 9 em todos os critérios. O site espera a sua decisão.",
+    );
+
+    // Entregue abaixo da nota por decisão de alguém: a linha e a nota dizem isso.
+    expect(linha({ rodadas: 2, rodada: 2, fase: "entregue" }, parecer({ rodada: 2 }), { aceito: true }).at(-1)).toBe("Entregue como está:done");
+    expect(pipelineNote({ rodadas: 2, rodada: 2, fase: "entregue" }, parecer({ rodada: 2 }), { aceito: true })).toMatch(/por decisão de uma pessoa, sem nota 9/);
+    // Nas rodadas, a nota lembra a regra da entrega e o limite.
+    expect(pipelineNote({ rodadas: 5, rodada: 1, fase: "refino" }, parecer())).toBe(
+      "O site é entregue quando uma crítica der nota 9 ou mais em todos os critérios. Limite: 5 rodadas.",
+    );
+    expect(pipelineNote({ rodadas: 5, rodada: 0, fase: "geracao" }, null)).toBeNull();
+  });
+
+  it("as notas na ordem do motor, contra a nota mínima que o motor informa, e a evolução por rodada", () => {
     const notas = critiqueScores(parecer().notas);
     expect(notas.map((nota) => nota.label)).toEqual([
       "Unicidade",
@@ -469,18 +494,31 @@ describe("a linha da criação e a última crítica", () => {
       "Texto",
       "Acabamento",
     ]);
-    expect(notas.filter((nota) => !nota.passing).map((nota) => [nota.key, nota.score])).toEqual([
+    // Com a nota mínima em 9, um 8 ainda pede trabalho.
+    expect(notas.filter((nota) => nota.passing).map((nota) => nota.key)).toEqual(["responsividade"]);
+    expect(critiqueScores(parecer().notas, 8).filter((nota) => !nota.passing).map((nota) => [nota.key, nota.score])).toEqual([
       ["unicidade", 6],
       ["tipografia", 5],
       ["movimento", 7],
     ]);
-    expect(scoresSentence(notas)).toBe(
-      "Notas de 0 a 10; a partir de 8 o critério não pede mais trabalho. Ficaram abaixo: unicidade, tipografia e movimento.",
+    expect(scoresSentence(critiqueScores(parecer().notas, 8), 8)).toBe(
+      "Notas de 0 a 10; o site é entregue quando todas chegam a 8. Faltam: unicidade, tipografia e movimento.",
     );
-    expect(scoresSentence(critiqueScores({ texto: 9, acabamento: 7 }))).toMatch(/Ficou abaixo: acabamento\.$/);
-    expect(scoresSentence(critiqueScores({ texto: 9 }))).toMatch(/Todos chegaram lá\.$/);
+    expect(scoresSentence(critiqueScores({ texto: 9, acabamento: 7 }))).toMatch(/chegam a 9\. Falta: acabamento\.$/);
+    expect(scoresSentence(critiqueScores({ texto: 9 }))).toMatch(/Todas chegaram\.$/);
+    expect([scoresAverage(parecer().notas), formatScore(7.4), minScoreOf(null), minScoreOf({ notaMinima: 8, pipeline: { rodadas: 1, rodada: 1, fase: "critica" } })]).toEqual([7.4, "7,4", 9, 8]);
     // Um critério que a tela não conhece vai ao fim, com o nome que veio.
     expect(critiqueScores({ acessibilidade: 4, texto: 9 }).map((nota) => nota.label)).toEqual(["Texto", "acessibilidade"]);
+
+    const rodadas = scoreRounds([
+      { rodada: 1, veredito: "refinar", media: 7.6, menor: 6, notas: { texto: 6, abertura: 9 } },
+      { rodada: 2, veredito: "refinar", media: 8.4, menor: 8, notas: { texto: 8, abertura: 9 } },
+      { rodada: 3, veredito: "refinar", media: 8.4, menor: 8, notas: { texto: 8, abertura: 9 } },
+    ]);
+    expect(rodadas.map((rodada) => [rodada.rodada, rodada.abaixo, rodada.aprovado])).toEqual([[1, 1, false], [2, 1, false], [3, 1, false]]);
+    expect(scoreTrend(rodadas)).toBe("A média subiu de 7,6 para 8,4 em 3 rodadas. A última rodada não melhorou a nota.");
+    expect(scoreTrend(rodadas.slice(0, 2))).toBe("A média subiu de 7,6 para 8,4 em 2 rodadas.");
+    expect(scoreTrend(rodadas.slice(0, 1))).toBeNull();
   });
 
   it("os problemas por gravidade, do mais grave ao mais leve", () => {

@@ -12,6 +12,7 @@ import {
   PauseCircle,
   PencilLine,
   RefreshCw,
+  RotateCcw,
   ScrollText,
   Settings2,
   TriangleAlert,
@@ -24,6 +25,7 @@ import {
   fetchRepoVersion,
   removeRepoEditAttachment,
   requestRepoEdit,
+  retryRepoEdit,
   uploadRepoEditAttachment,
   type Project,
   type RepoCommit,
@@ -48,6 +50,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { AdjustAttachments } from "@/features/claude/claude-adjust-attachments";
 import { attachmentsPayload, useAdjustAttachments } from "@/features/claude/use-adjust-attachments";
+import { ProjectFilesForAdjustments } from "@/features/claude/project-files-for-adjustments";
+import { projectFilesSentence, useProjectFiles } from "@/features/claude/use-project-files";
 import { ClaudeLog } from "@/features/claude/claude-log";
 import { RunCard } from "@/features/claude/claude-panel";
 import { ConfirmClaudeDialog, GenerationOffNotice, SectionDisclosure } from "@/features/claude/claude-shared";
@@ -99,6 +103,22 @@ const statusView: Record<RepoEditStatus, { label: string; variant: "success" | "
 };
 
 const shortSha = (sha: string) => sha.slice(0, 7);
+
+/** Os ajustes que não chegaram ao GitHub: podem rodar de novo. */
+const repeatable = new Set<RepoEditStatus>(["failed", "conflict", "cancelled", "interrupted"]);
+
+type GenerationGate = { enabled: boolean; reason: string | null };
+
+/**
+ * Por que um ajuste não pode ser pedido — ou rodado de novo — agora:
+ * `semPermissao` quando é a chave; `bloqueio`, qualquer motivo.
+ */
+function useEditBlock(busy: boolean, generation: GenerationGate) {
+  const { can } = usePermissions();
+  const semPermissao = !can("gerar") ? noPermission.gerar : !can("publicar") ? "Sua chave de acesso não pode publicar: o ajuste vai ao GitHub e à área de aprovação do cliente." : null;
+  const bloqueio = semPermissao ?? (busy ? claudeBlock.naFila : !generation.enabled ? claudeBlock.desligada : null);
+  return { semPermissao, bloqueio };
+}
 
 export function RepoEditsPanel({ project }: { project: Project }) {
   const queryClient = useQueryClient();
@@ -179,7 +199,13 @@ export function RepoEditsPanel({ project }: { project: Project }) {
         <RequestForm project={project} busy={Boolean(item)} generation={data.generation} />
       )}
 
-      <EditsMemory project={project} edits={data.edits} />
+      <EditsMemory
+        project={project}
+        edits={data.edits}
+        busy={Boolean(item)}
+        generation={data.generation}
+        unavailable={data.available ? null : (data.reason ?? "Ajustes pelo Claude não disponíveis neste projeto.")}
+      />
     </div>
   );
 }
@@ -293,17 +319,16 @@ function RequestForm({
 }: {
   project: Project;
   busy: boolean;
-  generation: { enabled: boolean; reason: string | null };
+  generation: GenerationGate;
 }) {
-  const { can } = usePermissions();
   const refresh = useClaudeRefresh();
   const [pedido, setPedido] = useState("");
   const anexos = useAdjustAttachments(project.id, attachmentApi);
+  const arquivosDoProjeto = useProjectFiles(project.id);
   const [confirming, setConfirming] = useState(false);
   const [working, setWorking] = useState(false);
 
-  const semPermissao = !can("gerar") ? noPermission.gerar : !can("publicar") ? "Sua chave de acesso não pode publicar: o ajuste vai ao GitHub e à área de aprovação do cliente." : null;
-  const bloqueio = semPermissao ?? (busy ? claudeBlock.naFila : !generation.enabled ? claudeBlock.desligada : null);
+  const { semPermissao, bloqueio } = useEditBlock(busy, generation);
 
   const pedir = async () => {
     requestNotificationPermission();
@@ -336,16 +361,17 @@ function RequestForm({
         disabled={Boolean(semPermissao) || busy}
         onChange={(event) => setPedido(event.target.value)}
         onPaste={(event) => {
-          // Uma captura de tela colada vira anexo; texto colado segue normal.
-          const imagens = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/"));
-          if (!imagens.length) return;
+          // Uma captura de tela (ou arquivo) colada vira anexo; texto colado segue normal.
+          const arquivos = [...event.clipboardData.files];
+          if (!arquivos.length) return;
           event.preventDefault();
-          void anexos.add(imagens);
+          void anexos.add(arquivos);
         }}
         placeholder="O que deve mudar no site: “troque a foto do topo pela fachada” ou “deixe o rodapé com o endereço completo”."
         className="max-h-60 resize-y text-sm leading-relaxed"
       />
       <AdjustAttachments attachments={anexos} disabled={Boolean(semPermissao) || busy || working} />
+      <ProjectFilesForAdjustments files={arquivosDoProjeto} disabled={Boolean(semPermissao)} />
       <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
         <div className="mr-auto min-w-0 flex-1 basis-64 space-y-0.5 text-xs text-muted-foreground">
           {bloqueio && <Reason>{bloqueio}</Reason>}
@@ -357,7 +383,7 @@ function RequestForm({
         <DisabledHint reason={bloqueio}>
           <Button
             size="sm"
-            disabled={Boolean(bloqueio) || !pedido.trim() || working || anexos.uploading}
+            disabled={Boolean(bloqueio) || !pedido.trim() || working || anexos.uploading || arquivosDoProjeto.progress !== null}
             onClick={() => setConfirming(true)}
           >
             {working ? <Loader2 className="animate-spin" /> : <PencilLine />}
@@ -374,8 +400,8 @@ function RequestForm({
         onConfirm={() => void pedir()}
       >
         O painel busca a última versão do site no GitHub e o Claude aplica o que foi pedido
-        {anexos.items.length > 0 && `, olhando ${pluralize(anexos.items.length, "imagem anexada", "imagens anexadas")}`}. Se o
-        build passar, o ajuste vai ao GitHub — a área de aprovação do cliente republica e o Lovable recebe a mudança. Até
+        {anexos.items.length > 0 && `, olhando ${pluralize(anexos.items.length, "imagem anexada", "imagens anexadas")}`}.
+        {projectFilesSentence(arquivosDoProjeto.query.data?.files)} Se o build passar, o ajuste vai ao GitHub — a área de aprovação do cliente republica e o Lovable recebe a mudança. Até
         terminar, não edite o site no Lovable.
       </ConfirmClaudeDialog>
     </section>
@@ -386,8 +412,44 @@ function RequestForm({
  * A memória dos ajustes
  * ------------------------------------------------------------------ */
 
-function EditsMemory({ project, edits }: { project: Project; edits: RepoEdit[] }) {
+function EditsMemory({
+  project,
+  edits,
+  busy,
+  generation,
+  unavailable,
+}: {
+  project: Project;
+  edits: RepoEdit[];
+  busy: boolean;
+  generation: GenerationGate;
+  /** O projeto não recebe ajustes agora (sem repositório, sem token): o motivo. */
+  unavailable: string | null;
+}) {
   const [logOf, setLogOf] = useState<RepoEdit | null>(null);
+  const refresh = useClaudeRefresh();
+  const { bloqueio } = useEditBlock(busy, generation);
+  const retryBlock = unavailable ?? bloqueio;
+  const [confirming, setConfirming] = useState<RepoEdit | null>(null);
+  const [working, setWorking] = useState<string | null>(null);
+  const byId = new Map(edits.map((edit) => [edit.id, edit]));
+  // Um ajuste que já rodou de novo não oferece outra tentativa: quem oferece é a nova.
+  const retried = new Set(edits.map((edit) => edit.retryOf).filter(Boolean));
+
+  const repetir = async (edit: RepoEdit) => {
+    requestNotificationPermission();
+    setWorking(edit.id);
+    try {
+      await retryRepoEdit(project.id, edit.id);
+      await refresh();
+      toast.success("Ajuste na fila do Claude de novo", { description: "Ele parte da última versão do GitHub. O andamento aparece aqui." });
+    } catch (err) {
+      toast.error("O ajuste não voltou para a fila", { description: errorMessage(err) });
+    } finally {
+      setWorking(null);
+    }
+  };
+
   return (
     <section aria-labelledby="ajustes-memoria" className="space-y-3">
       <header className="flex flex-wrap items-baseline gap-x-3">
@@ -406,16 +468,54 @@ function EditsMemory({ project, edits }: { project: Project; edits: RepoEdit[] }
       ) : (
         <ol className="space-y-3">
           {edits.map((edit) => (
-            <EditEntry key={edit.id} edit={edit} onShowLog={() => setLogOf(edit)} />
+            <EditEntry
+              key={edit.id}
+              edit={edit}
+              retryOf={edit.retryOf ? (byId.get(edit.retryOf) ?? null) : null}
+              retried={retried.has(edit.id)}
+              retry={
+                repeatable.has(edit.status) && !retried.has(edit.id)
+                  ? { block: retryBlock, working: working === edit.id, onClick: () => setConfirming(edit) }
+                  : null
+              }
+              onShowLog={() => setLogOf(edit)}
+            />
           ))}
         </ol>
       )}
       <EditLogDialog project={project} edit={logOf} onClose={() => setLogOf(null)} />
+      <ConfirmClaudeDialog
+        open={Boolean(confirming)}
+        onOpenChange={(open) => !open && setConfirming(null)}
+        title="Rodar o ajuste de novo?"
+        confirmLabel="Rodar de novo e usar a assinatura"
+        onConfirm={() => confirming && void repetir(confirming)}
+      >
+        O painel busca a última versão do site no GitHub e o Claude aplica de novo o mesmo pedido
+        {confirming?.attachments.length ? `, com ${pluralize(confirming.attachments.length, "arquivo anexado", "arquivos anexados")}` : ""}. O que
+        não foi enviado continua na memória. Se o build passar, o ajuste vai ao GitHub — a área de aprovação do cliente
+        republica e o Lovable recebe a mudança. Até terminar, não edite o site no Lovable.
+      </ConfirmClaudeDialog>
     </section>
   );
 }
 
-function EditEntry({ edit, onShowLog }: { edit: RepoEdit; onShowLog: () => void }) {
+function EditEntry({
+  edit,
+  retryOf,
+  retried,
+  retry,
+  onShowLog,
+}: {
+  edit: RepoEdit;
+  /** O ajuste não enviado que este repete, quando ainda está na memória. */
+  retryOf: RepoEdit | null;
+  /** Já rodou de novo: a nova tentativa está acima. */
+  retried: boolean;
+  /** O botão "Rodar de novo", para o que não foi enviado; `null` nos outros. */
+  retry: { block: string | null; working: boolean; onClick: () => void } | null;
+  onShowLog: () => void;
+}) {
   const status = statusView[edit.status];
   const terminou = edit.status !== "queued" && edit.status !== "running";
   return (
@@ -429,13 +529,36 @@ function EditEntry({ edit, onShowLog }: { edit: RepoEdit; onShowLog: () => void 
           {edit.by ? `${edit.by} · ` : ""}
           <When at={edit.createdAt} />
           {edit.durationMs ? ` · levou ${formatElapsed(edit.durationMs)}` : ""}
+          {edit.retryOf && (
+            <>
+              {" · "}
+              {retryOf ? (
+                <>
+                  nova tentativa do pedido de <When at={retryOf.createdAt} />
+                </>
+              ) : (
+                "nova tentativa"
+              )}
+            </>
+          )}
+          {retried && " · rodou de novo (acima)"}
         </span>
-        {edit.runId && (
-          <Button variant="ghost" size="xs" className="ml-auto text-muted-foreground" onClick={onShowLog}>
-            <ScrollText />
-            Ver log
-          </Button>
-        )}
+        <div className="ml-auto flex items-center gap-1">
+          {edit.runId && (
+            <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={onShowLog}>
+              <ScrollText />
+              Ver log
+            </Button>
+          )}
+          {retry && (
+            <DisabledHint reason={retry.block}>
+              <Button variant="outline" size="xs" disabled={Boolean(retry.block) || retry.working} onClick={retry.onClick}>
+                {retry.working ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+                Rodar de novo
+              </Button>
+            </DisabledHint>
+          )}
+        </div>
       </div>
 
       <p className="text-sm whitespace-pre-wrap">{edit.request}</p>

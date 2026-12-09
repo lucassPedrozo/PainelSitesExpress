@@ -73,30 +73,43 @@ const STEP_LABELS: Record<string, string> = {
 export const stepLabel = (name: string | null) =>
   name ? (STEP_LABELS[name] ?? name) : null;
 
+/** "Passo 7 de 12 · Enviando os arquivos por FTP" — o ponto em que o job está. */
+export function runStepText(progress: RunProgress): string {
+  const atual = Math.min(progress.done + 1, progress.total);
+  const nome = stepLabel(progress.current);
+  return nome ? `Passo ${atual} de ${progress.total} · ${nome}` : `Passo ${atual} de ${progress.total}`;
+}
+
+/** Antes de o job começar: o GitHub ainda não mostrou a execução, ou já mostrou. */
+export const runWaitingText = (hasRun: boolean) => (hasRun ? "Começando no GitHub…" : "Esperando o GitHub iniciar…");
+
 function runModel(
   title: string,
   startedAt: string | null,
   progress: RunProgress | null | undefined,
   href: string | null,
+  finished = false,
 ): ProgressModel {
+  // O GitHub já terminou: falta a pasta confirmar a versão.
+  if (finished) {
+    return { kind: "run", title, startedAt, fraction: 1, step: "Conferindo a versão na pasta…", href };
+  }
   if (!progress) {
     return {
       kind: "run",
       title,
       startedAt,
       fraction: null,
-      step: href ? "Começando no GitHub…" : "Esperando o GitHub iniciar…",
+      step: runWaitingText(Boolean(href)),
       href,
     };
   }
-  const atual = Math.min(progress.done + 1, progress.total);
-  const nome = stepLabel(progress.current);
   return {
     kind: "run",
     title,
     startedAt,
     fraction: progress.total ? progress.done / progress.total : null,
-    step: nome ? `Passo ${atual} de ${progress.total} · ${nome}` : `Passo ${atual} de ${progress.total}`,
+    step: runStepText(progress),
     href,
   };
 }
@@ -112,7 +125,8 @@ const CLAUDE_PHASES: Record<string, ClaudePhase[]> = {
   // O que a sessão que escreve o site faz, antes das rodadas.
   site: [
     ["direcao", "Direção criativa"],
-    ["geracao", "Escrevendo o site"],
+    ["textos", "Escrevendo os textos"],
+    ["geracao", "Construindo o site"],
     ["revisao", "Revisando"],
   ],
   criticar: [["critica", "Crítica"]],
@@ -132,9 +146,10 @@ const CLAUDE_ROUND_STEPS = {
 } as const;
 
 /**
- * As etapas da criação de um site, do briefing à entrega: as três de quem o
- * escreve e, por rodada, a crítica e o refino. Um site que acabou de ser
- * pedido ainda não diz quantas rodadas terá: elas entram como uma etapa só.
+ * As etapas da criação de um site, do briefing à entrega: as de quem o
+ * escreve e, por rodada, a crítica e o refino. O site é entregue quando uma
+ * crítica dá a nota mínima, então não se sabe de antemão quantas rodadas ele
+ * terá: entram as que já começaram, e antes delas uma etapa só.
  * `atual` é a etapa em que o pedido está.
  */
 function claudeSitePhases(
@@ -144,7 +159,8 @@ function claudeSitePhases(
   if (fila.tipo === "cliente") {
     return { etapas: [...CLAUDE_PHASES.site, ["rodadas", "Crítica e refino"]], atual: fila.etapa };
   }
-  const rodadas = site?.rounds ?? 0;
+  const nasRodadas = fila.tipo === "criticar" || fila.tipo === "refinar";
+  const rodadas = Math.max(site?.round ?? 0, nasRodadas ? 1 : 0);
   const etapas: ClaudePhase[] = [...CLAUDE_PHASES.site];
   for (let rodada = 1; rodada <= rodadas; rodada += 1) {
     etapas.push([`critica-${rodada}`, `Crítica ${rodada}`], [`refino-${rodada}`, `Refino ${rodada}`]);
@@ -251,6 +267,7 @@ export function progressOf(project: Project): ProgressModel | null {
       area.lastRun?.at ?? area.configuredAt,
       area.lastRun?.progress,
       area.lastRun?.runUrl ?? null,
+      area.lastRun?.status === "success",
     );
   }
   return null;

@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Clock,
+  Copy,
   ListX,
   Loader2,
   PackageX,
@@ -28,6 +29,8 @@ import { formatElapsed, pluralize, projectIdentity, timeOf } from "@/lib/format"
 import { usePermissions } from "@/lib/permissions";
 import { useNow } from "@/lib/use-now";
 import { DisabledHint, Reason } from "@/components/disabled-hint";
+import { Segmented } from "@/components/segmented";
+import { ClaudeUsageSection } from "@/features/project-files/claude-usage-section";
 import { When } from "@/components/when";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -58,7 +61,13 @@ import {
   SectionDisclosure,
 } from "./claude-shared";
 import { TechnicalDetails } from "@/components/technical-details";
-import { ClaudeApprovalCard, ClaudeContinueCard, ClaudeSiteCard } from "./claude-site-card";
+import {
+  ClaudeApprovalCard,
+  ClaudeBelowScoreCard,
+  ClaudeContinueCard,
+  ClaudeSiteCard,
+  ClaudeStagesHistory,
+} from "./claude-site-card";
 import {
   claudeBlock,
   errorMessage,
@@ -71,13 +80,20 @@ import {
 import { useClaudeLog, useClaudeProject, useClaudeRefresh, useClaudeStatus } from "./use-claude";
 import { ClaudeIcon } from "@/components/brand-icons";
 
+/** As partes da aba, quando o site já existe: uma por vez, na ordem do trabalho. */
+type PanelView = "site" | "ajustes" | "briefing" | "historico";
+
 /**
- * O projeto no motor Claude: o que está rodando agora, o que espera uma
- * pessoa, o briefing para revisar, o site e o histórico das execuções.
+ * O projeto no motor Claude. No alto fica sempre o que pede atenção agora: o
+ * que está rodando, o que parou e a decisão que espera uma pessoa. Embaixo,
+ * quando o site já existe, a aba se divide em quatro partes, uma por vez:
  *
- * A ordem é a da urgência: primeiro o que roda ou parou, depois o que pede uma
- * decisão, depois o que só se consulta. É a mesma pergunta do card — "o que
- * falta?" — respondida com o detalhe que não cabe nele.
+ * - **Site**: o andamento, o envio ao GitHub, a última crítica e as telas;
+ * - **Ajustes**: o pedido de ajuste e os ajustes já feitos;
+ * - **Briefing**: o briefing, as opções de criação e o que pedir ao cliente;
+ * - **Histórico**: o consumo, as execuções e as etapas do motor.
+ *
+ * Antes de o site existir, o briefing é o trabalho, e aparece direto.
  */
 export function ClaudePanel({
   project,
@@ -93,6 +109,8 @@ export function ClaudePanel({
   const { can } = usePermissions();
   const detail = useClaudeProject(project.id);
   const status = useClaudeStatus();
+  const now = useNow();
+  const [view, setView] = useState<PanelView>("site");
 
   if (detail.isPending) {
     return (
@@ -144,6 +162,20 @@ export function ClaudePanel({
   // O site parou no meio — com a etapa aberta, ou com o passo seguinte fora da fila.
   const parado =
     semFila && Boolean(data.site && !data.site.aguardandoAprovacao && (data.site.etapaAberta || data.site.proximo));
+  // O limite de rodadas chegou sem a nota mínima: o site espera a decisão de alguém.
+  const abaixo = semFila && Boolean(data.site?.abaixoDaNota) && !parado;
+  const ajustesFeitos = data.site?.etapas.filter((etapa) => etapa.etapa === "ajuste").length ?? 0;
+  const pedirBriefing = data.review && !data.review.existe && semFila && (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {semPermissao && <Reason className="mr-auto">{semPermissao}</Reason>}
+      <DisabledHint reason={semPermissao}>
+        <Button variant="outline" size="sm" disabled={Boolean(semPermissao)} onClick={() => onGenerateBriefing(project)}>
+          <ClaudeIcon />
+          Pedir o briefing ao Claude
+        </Button>
+      </DisabledHint>
+    </div>
+  );
   const briefing = data.review && (
     <ClaudeBriefingCard
       // O rascunho nasce do que está gravado: regravado (por alguém ou pelo
@@ -210,57 +242,131 @@ export function ClaudePanel({
           {/* O erro vem antes do botão de continuar: primeiro o que houve, depois o que fazer. */}
           {semFila && <LastRunNotice detail={data} />}
           {parado && <ClaudeContinueCard project={project} detail={data} busy={ocupado} />}
+          {abaixo && <ClaudeBelowScoreCard project={project} detail={data} busy={ocupado} />}
 
-          {/* Com o site criado, ele vem antes do briefing: é o que a pessoa
-              abriu a aba para ver, e o briefing vira consulta. Se o cartão de
-              cima pede a decisão (aprovar, continuar), as ações do site ficam
-              secundárias: uma principal por vez. */}
-          {data.site && (
-            <ClaudeSiteCard
-              project={project}
-              detail={data}
-              busy={ocupado}
-              primary={!aprovacao && !parado}
-              onPush={() => onPushSite(project)}
-            />
-          )}
+          {data.site ? (
+            <>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b pb-3">
+                <Segmented
+                  label="Partes do site no Claude"
+                  value={view}
+                  onChange={setView}
+                  options={[
+                    { value: "site", label: "Site" },
+                    { value: "ajustes", label: "Ajustes", count: ajustesFeitos || undefined },
+                    { value: "briefing", label: "Briefing" },
+                    { value: "historico", label: "Histórico", count: data.runs.length || undefined },
+                  ]}
+                />
+                <p className="min-w-0 flex-1 basis-56 text-xs text-muted-foreground">{viewHint[view]}</p>
+              </div>
 
-          {/* Com o site feito, o briefing é consulta: fica recolhido, com o
-              estado dele à vista. Antes de o site existir, é o trabalho. */}
-          {briefing &&
-            (data.site ? (
-              <SectionDisclosure title="Briefing e opções do site" meta={briefingMeta(data)}>
+              {/* O site e o pedido de ajuste ficam montados: o rascunho de um
+                  ajuste não se perde ao olhar as telas. Se o cartão de cima
+                  pede a decisão (aprovar, continuar, abaixo da nota), as ações
+                  do site ficam secundárias: uma principal por vez. */}
+              <div hidden={view !== "site" && view !== "ajustes"}>
+                <ClaudeSiteCard
+                  project={project}
+                  detail={data}
+                  busy={ocupado}
+                  primary={!aprovacao && !parado && !abaixo}
+                  view={view === "ajustes" ? "ajustes" : "site"}
+                  onPush={() => onPushSite(project)}
+                />
+              </div>
+
+              {/* O briefing também fica montado: um rascunho dele não se perde ao trocar de parte. */}
+              <div className="space-y-6" hidden={view !== "briefing"}>
+                <SiteClientRequests site={data.site} />
                 {briefing}
-              </SectionDisclosure>
-            ) : (
-              briefing
-            ))}
+                {pedirBriefing}
+              </div>
 
-          {data.review && !data.review.existe && semFila && (
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              {semPermissao && <Reason className="mr-auto">{semPermissao}</Reason>}
-              <DisabledHint reason={semPermissao}>
-                <Button variant="outline" size="sm" disabled={Boolean(semPermissao)} onClick={() => onGenerateBriefing(project)}>
-                  <ClaudeIcon />
-                  Pedir o briefing ao Claude
-                </Button>
-              </DisabledHint>
-            </div>
+              {view === "historico" && (
+                <div className="space-y-6">
+                  <ClaudeUsageSection project={project} now={now} />
+                  <RunsCard project={project} runs={data.runs} defaultOpen />
+                  {data.site.etapas.length > 0 && <ClaudeStagesHistory etapas={data.site.etapas} />}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {/* Antes de o site existir, o briefing é o trabalho. */}
+              {briefing}
+              {pedirBriefing}
+              <RunsCard project={project} runs={data.runs} />
+            </>
           )}
-
-          <RunsCard project={project} runs={data.runs} />
         </>
       )}
     </div>
   );
 }
 
-/** O briefing fechado, numa linha: o que a conferência disse e de quem é o site. */
-function briefingMeta(detail: ClaudeProjectDetail) {
-  const review = detail.review;
-  if (!review?.existe) return "Ainda não escrito";
-  const estado = review.erros.length > 0 ? pluralize(review.erros.length, "pendência") : "Aceito pela conferência";
-  return [estado, review.resumo[0]].filter(Boolean).join(" · ");
+/** O que cada parte da aba traz, numa linha, ao lado do seletor. */
+const viewHint: Record<PanelView, string> = {
+  site: "Onde o site está, o que a última crítica disse e as telas.",
+  ajustes: "O que mudar no site depois de entregue, e o que já foi pedido.",
+  briefing: "O briefing, as opções de criação e o que pedir ao cliente.",
+  historico: "O consumo, as execuções com o log de cada uma e as etapas do motor.",
+};
+
+/**
+ * O que a criação deste site descobriu que falta e só o cliente tem: as
+ * perguntas do visitante que o material não responde (do roteiro de textos) e
+ * o que a última crítica mandou pedir. Vem pronto para copiar e mandar.
+ */
+function SiteClientRequests({ site }: { site: ClaudeSite }) {
+  const itens = [...new Set([...(site.textos?.lacunas ?? []), ...(site.critica?.pedirAoCliente ?? [])])];
+  const perguntas = site.textos?.semResposta ?? [];
+  if (itens.length === 0 && perguntas.length === 0) return null;
+  const copiar = async () => {
+    const texto = [
+      "Para deixar o site mais completo, precisamos de:",
+      ...itens.map((item) => `- ${item}`),
+      ...(perguntas.length ? ["", "Perguntas que quem visita o site costuma fazer, e que ainda não sabemos responder:", ...perguntas.map((item) => `- ${item}`)] : []),
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(texto);
+      toast.success("Lista copiada", { description: "Cole no WhatsApp ou no e-mail do cliente." });
+    } catch {
+      toast.error("Não foi possível copiar", { description: "Copie a lista à mão." });
+    }
+  };
+  return (
+    <section aria-label="O que este site ainda precisa do cliente" className="space-y-2 rounded-lg border bg-muted/30 p-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-medium">O que este site ainda precisa do cliente</h3>
+        <Button variant="outline" size="sm" className="ml-auto" onClick={() => void copiar()}>
+          <Copy />
+          Copiar lista
+        </Button>
+      </div>
+      <p className="text-muted-foreground">
+        Levantado pelo Claude ao escrever os textos e ao criticar o site. Nada disto foi inventado: onde falta, o site
+        fica sem dizer.
+      </p>
+      {itens.length > 0 && (
+        <ul className="list-disc space-y-1 pl-4">
+          {itens.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      )}
+      {perguntas.length > 0 && (
+        <div className="space-y-1 border-t pt-2">
+          <p className="font-medium">Perguntas do visitante sem resposta no material</p>
+          <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
+            {perguntas.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
 }
 
 /* ------------------------------------------------------------------ *
@@ -568,7 +674,7 @@ function LastRunNotice({ detail }: { detail: ClaudeProjectDetail }) {
  * fica o que se lê de relance — quanto durou e quem pediu —; o modelo, o
  * esforço, os turnos e a estimativa ficam no log, em "Detalhes técnicos".
  */
-function RunsCard({ project, runs }: { project: Project; runs: ClaudeRun[] }) {
+function RunsCard({ project, runs, defaultOpen = false }: { project: Project; runs: ClaudeRun[]; defaultOpen?: boolean }) {
   const [aberta, setAberta] = useState<ClaudeRun | null>(null);
   if (runs.length === 0) return null;
   const ultima = runs.reduce((atual, run) => ((timeOf(run.data) ?? 0) > (timeOf(atual.data) ?? 0) ? run : atual));
@@ -576,6 +682,7 @@ function RunsCard({ project, runs }: { project: Project; runs: ClaudeRun[] }) {
   return (
     <SectionDisclosure
       title="Execuções"
+      defaultOpen={defaultOpen}
       meta={
         <>
           {pluralize(runs.length, "execução", "execuções")} · a última: {requestLabels[ultima.tipo].toLowerCase()},{" "}

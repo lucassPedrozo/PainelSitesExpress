@@ -14,6 +14,7 @@ export function ProjectTags({
   onChange,
   className,
   singleLine = false,
+  maxVisible = 2,
   quietAdd = false,
 }: {
   project: Project;
@@ -27,6 +28,8 @@ export function ProjectTags({
    * com o nome das demais no título.
    */
   singleLine?: boolean;
+  /** Quantas tags ficam à vista na linha só (`singleLine`); as outras viram "+N". */
+  maxVisible?: number;
   /**
    * Na tabela: com mouse, o "+ Tag" só aparece com a linha sob o ponteiro ou
    * com o foco nela — em todas as linhas ele pesava mais que as tags. No toque
@@ -41,7 +44,7 @@ export function ProjectTags({
     .map((id) => tags.byId.get(id))
     .filter((tag) => tag !== undefined);
 
-  const visiveis = singleLine ? applied.slice(0, 2) : applied;
+  const visiveis = singleLine ? applied.slice(0, maxVisible) : applied;
   const ocultas = applied.slice(visiveis.length);
 
   return (

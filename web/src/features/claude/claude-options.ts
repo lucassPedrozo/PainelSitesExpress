@@ -21,8 +21,12 @@ export const OUTRO_MODELO = "__outro__";
 
 export const MAX_LINKS = 5;
 export const MAX_NOTAS = 1200;
-/** Quantas rodadas de crítica e refino um site pode ter. */
-export const RODADAS = [1, 2, 3, 4];
+/**
+ * O limite de rodadas de crítica e refino de um site: ele é entregue quando uma
+ * crítica dá a nota mínima em tudo, e para à espera de uma pessoa se o limite
+ * chegar antes.
+ */
+export const RODADAS = [1, 2, 3, 4, 5, 6, 7, 8];
 
 type Defaults = ClaudeOptions["defaults"];
 
@@ -135,9 +139,9 @@ export const levelHelp = (levels: Level[], value: string | null, padrao: string)
 
 export const roundsLabel = (rodadas: number) => pluralize(rodadas, "rodada");
 
-export const ROUNDS_HINT = "Cada rodada deixa o site melhor e leva mais tempo.";
+export const ROUNDS_HINT = "O site é entregue quando a crítica dá nota 9 em tudo; este é o limite de tentativas.";
 export const ROUNDS_HELP =
-  "Depois de pronto, o site é criticado por uma conversa que não o escreveu e refinado por quem o escreveu. Cada rodada deixa o site melhor e leva mais tempo.";
+  "Depois de pronto, o site é criticado por uma conversa que não o escreveu e refinado por quem o escreveu, até uma crítica dar nota 9 ou mais em todos os critérios. Se o limite chegar antes da nota, o site para e você decide: mais rodadas, ou a entrega como está.";
 
 /** "Escolher a rota" no seletor: sim ou não, além do padrão. */
 export const ROUTE_CHOICES = [

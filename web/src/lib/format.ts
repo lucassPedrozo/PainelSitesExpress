@@ -35,6 +35,21 @@ export function formatBytes(bytes: number | null | undefined) {
 export const formatUsd = (usd: number) =>
   usd.toLocaleString("pt-BR", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
 
+/** "R$ 12,40". */
+export const formatBrl = (brl: number) =>
+  brl.toLocaleString("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 2 });
+
+/** "820", "38 mil", "4,2 mi": tokens, contados por alto. */
+export function formatTokens(tokens: number) {
+  if (!Number.isFinite(tokens) || tokens < 0) return "—";
+  const curto = (valor: number, unidade: string) =>
+    `${valor.toLocaleString("pt-BR", { maximumFractionDigits: valor >= 10 ? 0 : 1 })} ${unidade}`;
+  if (tokens >= 1e9) return curto(tokens / 1e9, "bi");
+  if (tokens >= 1e6) return curto(tokens / 1e6, "mi");
+  if (tokens >= 1e3) return curto(tokens / 1e3, "mil");
+  return Math.round(tokens).toLocaleString("pt-BR");
+}
+
 /** O instante de uma data ISO, ou `null` quando ela falta ou não é válida. */
 export function timeOf(iso: string | number | Date | null | undefined): number | null {
   if (iso === null || iso === undefined || iso === "") return null;

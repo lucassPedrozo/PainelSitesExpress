@@ -168,6 +168,34 @@ export type AccessCheckResult = {
   checks: AccessCheck[];
 };
 
+export type HostingServer = { name: string; ip: string };
+
+/**
+ * Para onde o domínio aponta: `apontado` (raiz e www num servidor da Joinvix),
+ * `parcial` (só um dos dois), `outro-servidor`, `proxy` (Cloudflare esconde o
+ * destino), `sem-registro` (a zona não tem A na raiz) ou `sem-zona` (domínio
+ * sem DNS: não registrado ou sem delegação).
+ */
+export type DnsStatus = "apontado" | "parcial" | "outro-servidor" | "proxy" | "sem-registro" | "sem-zona";
+
+export type DnsReport = {
+  domain: string;
+  checkedAt: string;
+  status: DnsStatus;
+  /** O servidor da Joinvix para onde a raiz (ou o www) aponta. */
+  server: HostingServer | null;
+  zone: {
+    name: string;
+    nameservers: string[];
+    /** De quem são os NS (Cloudflare, Registro.br…), quando o painel reconhece. */
+    provider: string | null;
+    /** A zona está num dos nossos servidores. */
+    hostedOn: HostingServer | null;
+  } | null;
+  records: Array<{ host: string; cname: string | null; ips: string[]; ipv6: string[] }>;
+  servers: HostingServer[];
+};
+
 /**
  * As chamadas da publicação falam com o GitHub pela API local; um minuto
  * cobre as mais lentas (gravar secrets e workflows) com folga.
@@ -185,6 +213,10 @@ export const deployApi = {
   listRepos: () => request<RepoOption[]>("/api/deploy/repositories"),
   listPublications: () =>
     request<{ publications: Publication[] }>("/api/deploy/publications"),
+  checkDns: (domain: string, fresh = false) =>
+    request<DnsReport>(
+      `/api/deploy/dns?${new URLSearchParams({ domain, ...(fresh ? { fresh: "1" } : {}) })}`,
+    ),
   listWorkflowFiles: (owner: string, repo: string, branch: string) =>
     request<WorkflowFile[]>(
       `${repositoryPath(owner, repo)}/workflows?branch=${encodeURIComponent(branch)}`,

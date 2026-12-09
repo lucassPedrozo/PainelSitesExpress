@@ -63,7 +63,7 @@ export function ActivityFeed({
 
   return (
     <Card className={cn("gap-2 py-4", className)}>
-      <h2 className="px-4 text-sm font-semibold">Atividade recente</h2>
+      <h2 className="shrink-0 px-4 text-sm font-semibold">Atividade recente</h2>
       {loading ? (
         <div className="space-y-3 px-4 pt-1">
           {Array.from({ length: 5 }).map((_, index) => (
@@ -79,7 +79,9 @@ export function ActivityFeed({
       ) : items.length === 0 ? (
         <EmptyNotice icon={<History />} title="Nada aconteceu ainda" className="py-6" />
       ) : (
-        <ul className="px-2">
+        // Numa coluna de altura fechada (a tela de Projetos a partir de 1440px),
+        // a lista rola entre o título e o "Mostrar mais".
+        <ul className="min-h-0 overflow-y-auto px-2">
           {items.map((item) => {
             const Icon = timelineIcons[item.icon];
             const nome = projectIdentity(item.project).label;
@@ -108,7 +110,7 @@ export function ActivityFeed({
         </ul>
       )}
       {!loading && items.length >= 8 && (
-        <Button variant="ghost" size="sm" className="mx-4" onClick={() => setAll((value) => !value)}>
+        <Button variant="ghost" size="sm" className="mx-4 shrink-0" onClick={() => setAll((value) => !value)}>
           {all ? "Mostrar menos" : "Mostrar mais"}
         </Button>
       )}

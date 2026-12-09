@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { Generation, Project, ProjectDetailsPatch } from "@/lib/api";
-import { fetchProjects, setProjectTags, updateProjectDetails } from "@/lib/api";
+import { fetchProjects, markProjectOpened, setProjectTags, updateProjectDetails } from "@/lib/api";
 import type { TagFilter } from "@/features/tags/tag-filter";
 import { emptyTagFilter } from "@/features/tags/tag-filter";
 import { queryKeys } from "@/lib/query";
@@ -82,6 +82,8 @@ export type ProjectList = {
   /** O mesmo em vários projetos; devolve quantos falharam. Relê a lista no fim. */
   applyDetailsMany: (projects: Project[], patch: ProjectDetailsPatch) => Promise<number>;
   patchGeneration: (project: Project, generation: Generation) => void;
+  /** Alguém abriu o projeto: a bolinha de novo apaga na hora, sem esperar a API. */
+  markOpened: (project: Project) => void;
   forgetTag: (tagId: string) => void;
 };
 
@@ -229,6 +231,17 @@ export function useProjectList(tags: TagsController): ProjectList {
     [patchProjects],
   );
 
+  const markOpened = useCallback(
+    (project: Project) => {
+      if (!project.isNew) return;
+      patchProjects((prev) => prev.map((item) => (item.id === project.id ? { ...item, isNew: false } : item)));
+      // Uma falha aqui não atrapalha quem abriu: a bolinha volta na próxima
+      // leitura, e a próxima abertura tenta de novo.
+      markProjectOpened(project.id).catch(() => undefined);
+    },
+    [patchProjects],
+  );
+
   /** Uma tag excluída some dos projetos já carregados e dos filtros. */
   const forgetTag = useCallback(
     (tagId: string) => {
@@ -347,6 +360,7 @@ export function useProjectList(tags: TagsController): ProjectList {
     applyDetails,
     applyDetailsMany,
     patchGeneration,
+    markOpened,
     forgetTag,
   };
 }

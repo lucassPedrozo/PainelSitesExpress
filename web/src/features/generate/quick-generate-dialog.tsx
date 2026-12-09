@@ -80,7 +80,9 @@ export function QuickGenerateDialog({
   const semDrive = projects?.every(isPanelProject) ?? false;
   const engine: GenerationEngine = semDrive
     ? "claude"
-    : (escolhido ?? (claude.data?.defaultEngine === "claude" && claudeInstalado ? "claude" : "lovable"));
+    : // O Lovable foi descontinuado: o Claude vem marcado, a não ser que as
+      // Configurações peçam o Lovable por nome.
+      (escolhido ?? (claude.data?.defaultEngine === "lovable" ? "lovable" : "claude"));
   const engineChoice =
     claudeInstalado && !semDrive ? (
       <EngineChoice value={engine} onChange={setEscolhido} disabled={running} />

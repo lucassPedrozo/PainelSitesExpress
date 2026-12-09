@@ -23,7 +23,8 @@ import { lovableUrlOf } from "./site-engine";
 
 export type StepVariant = "primary" | "outline" | "danger";
 
-type Step<K extends string, Extra = object> = { kind: K; label: string; what: string; variant: StepVariant } & Extra;
+/** `hint`: o que o botão faz, por extenso, quando o rótulo é curto demais para dizer (vai na dica do botão). */
+type Step<K extends string, Extra = object> = { kind: K; label: string; what: string; variant: StepVariant; hint?: string } & Extra;
 
 export type NextStep =
   /** Abre o diálogo de geração. */
@@ -42,6 +43,10 @@ export type NextStep =
   | Step<"approval">
   /** Manda o código do site (projeto criado no painel) ao GitHub. */
   | Step<"push-site">
+  /** Abre a cópia fiel: acompanhar, ver o erro ou copiar de novo. */
+  | Step<"copy">
+  /** Abre a extração do conteúdo de outro site: acompanhar, ver o erro ou extrair de novo. */
+  | Step<"extract">
   /**
    * Abre o projeto na aba do Claude — é lá que se acompanha a execução,
    * revisa o briefing, aprova a direção ou escolhe outra rota, vê o erro,
@@ -85,6 +90,28 @@ export function nextStep(project: Project): NextStep {
   const runUrl = project.publication?.lastAttempt?.runUrl ?? null;
   const area = devAreaOf(site);
 
+  // A cópia em andamento, ou que não chegou ao fim e ainda não deixou site nenhum:
+  // o próximo passo é ela, e não "Enviar ao GitHub" com a pasta vazia.
+  if (project.copy?.state === "running") {
+    return { kind: "copy", label: "Acompanhar", what: "Acompanhar a cópia do site", variant: "outline" };
+  }
+  if (project.copy && project.copy.state !== "done" && !project.hasSite) {
+    return project.copy.state === "failed"
+      ? { kind: "copy", label: "Ver erro", what: "Ver o erro da cópia do site", variant: "danger" }
+      : { kind: "copy", label: "Copiar", what: "Copiar o site de novo", variant: "primary" };
+  }
+
+  // A extração em andamento, ou que falhou antes de deixar arquivo nenhum: o
+  // material ainda não chegou, e o próximo passo é ela.
+  if (project.extraction?.state === "running") {
+    return { kind: "extract", label: "Acompanhar", what: "Acompanhar a extração do conteúdo", variant: "outline" };
+  }
+  if (project.extraction && project.extraction.state !== "done" && !project.fileCount) {
+    return project.extraction.state === "failed"
+      ? { kind: "extract", label: "Ver erro", what: "Ver o erro da extração do conteúdo", variant: "danger" }
+      : { kind: "extract", label: "Extrair", what: "Extrair o conteúdo do site de novo", variant: "primary" };
+  }
+
   switch (stage) {
     // A etapa escolhida à mão: o botão é o que ela pede, com o que o projeto tem.
     case "manual-material":
@@ -99,7 +126,7 @@ export function nextStep(project: Project): NextStep {
     case "deploying":
       return { kind: "link", label: "Acompanhar", what: "Acompanhar a publicação", variant: "outline", href: runUrl };
     case "claude-interrupted":
-      return { kind: "claude", label: "Retomar ou descartar", what: "Retomar ou descartar a execução", variant: "primary" };
+      return { kind: "claude", label: "Retomar", what: "Retomar ou descartar a execução", hint: "Retomar ou descartar a execução parada", variant: "primary" };
     case "claude-failed":
       return { kind: "claude", label: "Ver erro", what: "Ver o erro da geração", variant: "danger" };
     case "claude-approval":
@@ -108,6 +135,9 @@ export function nextStep(project: Project): NextStep {
       // O que roda — a continuação, a crítica ou o refino — está escrito no
       // botão e na confirmação da aba do Claude.
       return { kind: "claude", label: "Continuar", what: "Continuar a criação do site", variant: "primary" };
+    case "claude-below-score":
+      // As duas saídas (mais rodadas, ou a entrega como está) estão na aba do Claude, com as notas ao lado.
+      return { kind: "claude", label: "Decidir", what: "Decidir o que fazer com o site abaixo da nota", variant: "primary" };
     case "claude-building":
     case "claude-briefing":
     case "claude-queued":
@@ -179,8 +209,9 @@ export function nextStep(project: Project): NextStep {
     case "other-collection":
       return {
         kind: "open-collection",
-        label: "Abrir coleta do site",
+        label: "Abrir coleta",
         what: "Nada a gerar aqui",
+        hint: "Abrir a outra coleta deste domínio, onde está o site",
         variant: "outline",
         projectId: project.domainSite!.projectId,
       };

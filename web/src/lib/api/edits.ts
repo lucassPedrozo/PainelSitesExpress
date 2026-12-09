@@ -68,6 +68,8 @@ export type RepoEdit = {
   /** O que o Claude disse ter feito. */
   summary: string | null;
   error: string | null;
+  /** O ajuste não enviado de que este é uma nova tentativa. */
+  retryOf: string | null;
 };
 
 /** A aba "Ajustes" de um projeto. */
@@ -100,6 +102,13 @@ export const requestRepoEdit = (projectId: string, pedido: string, anexos?: Clau
     confirm: true,
     ...(anexos ? { anexos } : {}),
   });
+
+/**
+ * Roda de novo um ajuste que não foi enviado, com o mesmo pedido e os mesmos
+ * anexos. CONSOME A ASSINATURA, e o resultado vai ao GitHub.
+ */
+export const retryRepoEdit = (projectId: string, editId: string) =>
+  send<{ item: ClaudeQueueItem; edit: RepoEdit }>("POST", `${base(projectId)}/${encodeURIComponent(editId)}/retry`, { confirm: true });
 
 const attachmentsUrl = (projectId: string, query: Record<string, string>) =>
   `${base(projectId)}/attachments?${new URLSearchParams(query)}`;

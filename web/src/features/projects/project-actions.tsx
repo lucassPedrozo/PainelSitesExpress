@@ -3,6 +3,7 @@ import {
   Activity,
   CheckCheck,
   ClipboardCopy,
+  CopyPlus,
   ExternalLink,
   Eye,
   EyeOff,
@@ -22,6 +23,7 @@ import {
   Replace,
   Rocket,
   RotateCcw,
+  ScanText,
   Send,
   Sparkles,
   Trash2,
@@ -30,10 +32,11 @@ import {
 import { isPanelProject, type Project } from "@/lib/api";
 import type { AccessPermission } from "@shared/access-permissions.js";
 import { isExternalSite } from "@shared/external-site.js";
-import { isClaudeSite } from "@/features/projects/project-status";
+import { clientUrlOf, devAreaOf, isClaudeSite, projectStatus } from "@/features/projects/project-status";
 import { noPermission, usePermissions } from "@/lib/permissions";
 import { copyBrief } from "@/features/projects/copy-brief";
 import {
+  lovableEditorUrl,
   nextStep,
   stepPermission,
   stepUnavailableReason,
@@ -87,6 +90,10 @@ export type ProjectActionHandlers = {
   onShowTimeline?: (project: Project) => void;
   /** Projeto criado no painel: manda o código do site ao GitHub. */
   onPushSite?: (project: Project) => void;
+  /** Projeto criado no painel: abre a cópia fiel de um site. */
+  onOpenCopy?: (project: Project) => void;
+  /** Projeto criado no painel: extrai o conteúdo de outro site para servir de material. */
+  onOpenExtraction?: (project: Project) => void;
   /** Projeto criado no painel: abre os arquivos dele. */
   onOpenFiles?: (project: Project) => void;
   /** Projeto criado no painel: exclui, depois de confirmar. */
@@ -116,7 +123,7 @@ const icons: Record<string, IconComponent> = {
   "Abrir no Drive": GoogleDriveIcon,
   "Enviar ao GitHub": GitHubIcon,
   "Abrir arquivos": FolderOpen,
-  "Abrir coleta do site": Layers,
+  "Abrir coleta": Layers,
   "Conectar GitHub": GitHubIcon,
   Acompanhar: Activity,
 };
@@ -129,7 +136,7 @@ const claudeIcons: Record<string, IconComponent> = {
   "Aprovar direção": CheckCheck,
   Continuar: Play,
   "Ver erro": TriangleAlert,
-  "Retomar ou descartar": RotateCcw,
+  Retomar: RotateCcw,
 };
 
 const stepIcon = (step: NextStep): IconComponent => {
@@ -175,6 +182,8 @@ export function ProjectActions({
   onChangeProject,
   onShowTimeline,
   onPushSite,
+  onOpenCopy,
+  onOpenExtraction,
   onOpenFiles,
   onOpenProjectById,
   onDeleteProject,
@@ -185,6 +194,7 @@ export function ProjectActions({
   size = "sm",
   uniform = false,
   below,
+  beside,
   className,
 }: {
   project: Project;
@@ -206,6 +216,11 @@ export function ProjectActions({
    * margem.
    */
   below?: ReactNode;
+  /**
+   * O que vai à esquerda do botão do passo, na mesma linha (os endereços, na
+   * tabela): o botão e o "⋯" ficam sempre na ponta direita.
+   */
+  beside?: ReactNode;
   className?: string;
 } & ProjectActionHandlers) {
   const { can } = usePermissions();
@@ -259,6 +274,10 @@ export function ProjectActions({
         return onCreateLink(project);
       case "push-site":
         return onPushSite?.(project);
+      case "copy":
+        return onOpenCopy?.(project);
+      case "extract":
+        return onOpenExtraction?.(project);
       case "files":
         return onOpenFiles?.(project);
       case "open-collection":
@@ -274,147 +293,263 @@ export function ProjectActions({
 
   const variant = step.variant === "primary" ? "default" : step.variant;
 
-  /** Um item do menu que pode estar fora de alcance: o motivo fica escrito embaixo. */
+  // O que o menu precisa saber para dizer o que vale agora neste projeto.
+  const { stage } = projectStatus(project);
+  const editorUrl = lovableEditorUrl(project);
+  const area = devAreaOf(site);
+  const clientUrl = clientUrlOf(site);
+  const runUrl = project.publication?.lastAttempt?.runUrl ?? area?.lastRun?.runUrl ?? null;
+  const liveUrl =
+    stage === "live" && project.publication?.domain
+      ? `https://${project.publication.domain}`
+      : stage === "manual-no-ar" && project.domain
+        ? `https://${project.domain}`
+        : null;
+  const claudeSite = isClaudeSite(site);
+  const semSite = "Ainda não há site gerado.";
+  const semTela = "Não dá para fazer daqui; abra pela lista de projetos.";
+
+  /**
+   * Um item do menu. O menu mostra sempre todas as ações, na mesma ordem: a
+   * que não vale para este projeto fica cinza e não responde, com o motivo no
+   * tooltip (e para o leitor de tela). A falta de permissão fica escrita
+   * embaixo, como antes.
+   */
   const item = (
     key: string,
     icon: ReactNode,
     label: string,
-    onSelect: () => void,
+    onSelect: (() => void) | undefined,
     {
       permission,
       title,
+      unavailable = null,
       disabled = false,
       destructive = false,
-    }: { permission?: AccessPermission; title?: string; disabled?: boolean; destructive?: boolean } = {},
+    }: {
+      permission?: AccessPermission;
+      title?: string;
+      /** Por que a ação não vale para este projeto agora; `null` quando vale. */
+      unavailable?: string | null;
+      disabled?: boolean;
+      destructive?: boolean;
+    } = {},
   ) => {
-    const blocked = permission && !can(permission) ? noPermission[permission] : null;
+    const reason = unavailable ?? (onSelect ? null : semTela);
+    const blocked = !reason && permission && !can(permission) ? noPermission[permission] : null;
+    const off = Boolean(reason || blocked) || disabled;
     return (
       <DropdownMenuItem
         key={key}
         onSelect={onSelect}
-        disabled={Boolean(blocked) || disabled}
-        variant={destructive ? "destructive" : "default"}
-        title={title}
-        className="items-start"
+        disabled={off}
+        variant={destructive && !off ? "destructive" : "default"}
+        title={reason ?? title}
+        className={cn("items-start", reason && unavailableClass)}
       >
         <span className="mt-0.5 [&_svg]:size-4">{icon}</span>
         <span className="min-w-0">
           <span className="block">{label}</span>
           {blocked && <span className="block text-xs text-muted-foreground">{blocked}</span>}
+          {reason && <span className="sr-only">: {reason}</span>}
         </span>
       </DropdownMenuItem>
     );
   };
 
+  /** Um endereço externo: abre em outra aba, ou fica cinza quando ainda não existe. */
+  const linkItem = (key: string, icon: ReactNode, label: string, href: string | null | undefined, unavailable: string, title?: string) =>
+    href ? (
+      <DropdownMenuItem key={key} asChild>
+        <a href={href} target="_blank" rel="noreferrer" title={title}>
+          {icon}
+          {label}
+        </a>
+      </DropdownMenuItem>
+    ) : (
+      item(key, icon, label, () => {}, { unavailable })
+    );
+
+  const github = fromPanel
+    ? item("push-site", <GitHubIcon />, hasSite ? "Atualizar o site no GitHub" : "Enviar site ao GitHub", onPushSite && (() => onPushSite(project)), {
+        permission: "publicar",
+        title: "Manda o código do site, guardado nos arquivos do projeto, para o repositório no GitHub.",
+      })
+    : item("push-claude", <GitHubIcon />, "Enviar site ao GitHub", onPushClaudeSite && (() => onPushClaudeSite(project)), {
+        permission: "publicar",
+        title: "Manda ao GitHub o site que o Claude gerou e validou.",
+        unavailable: !hasSite
+          ? semSite
+          : !claudeSite
+            ? "O site do Lovable vai ao GitHub pela integração do próprio Lovable."
+            : stage === "to-github" || stage === "github-failed"
+              ? null
+              : "Não há site validado do Claude esperando o envio.",
+      });
+
   const siteItems = [
-    fromPanel && onPushSite && step.kind !== "push-site"
-      ? item("push-site", <GitHubIcon />, hasSite ? "Atualizar o site no GitHub" : "Enviar site ao GitHub", () => onPushSite(project), {
-          permission: "publicar",
-          title: "Manda o código do site, guardado nos arquivos do projeto, para o repositório no GitHub.",
-        })
-      : null,
-    step.kind !== "generate" && !fromPanel
-      ? item("generate", <Sparkles />, hasSite ? "Gerar outro site" : "Gerar", () => onGenerate(project), { permission: "gerar" })
-      : null,
-    fromPanel && onGenerateWithClaude && step.kind !== "generate-claude"
-      ? item("claude-generate", <ClaudeIcon />, "Gerar site com o Claude", () => onGenerateWithClaude(project), {
-          permission: "gerar",
-          title: "O Claude lê os arquivos do projeto, escreve o briefing e, depois de revisado, gera o site.",
-        })
-      : null,
-    isClaudeSite(site) && onOpenClaude && step.kind !== "claude"
-      ? item("claude-adjust", <PencilLine />, "Ajustar com o Claude", () => onOpenClaude(project), {
-          title: "Pedir ajuste, validar, ver as telas e o histórico do site.",
-        })
-      : null,
-    (project.claude || fromPanel) && onOpenClaude && !isClaudeSite(site) && step.kind !== "claude"
-      ? item("claude-open", <ClaudeIcon />, "Abrir no Claude", () => onOpenClaude(project))
-      : null,
-    hasSite && step.kind !== "publish"
-      ? item("publish", <Rocket />, "Publicar no domínio", () => onPublish(project), { permission: "publicar" })
-      : null,
-    onPublishToApprovalArea && site?.id && step.kind !== "approval"
-      ? item(
-          "approval",
-          <Eye />,
-          inApprovalArea ? "Publicar de novo na área de aprovação" : "Publicar na área de aprovação",
-          () => void run(() => onPublishToApprovalArea(project)),
-          {
-            permission: "publicar",
-            disabled: busy,
-            title: "Publica o site numa pasta da área de aprovação; o link do cliente passa a ser ela.",
-          },
-        )
-      : null,
-    onChangeProject && site?.id
-      ? item(
-          "change",
-          <Replace />,
-          isExternalSite(site) ? "Definir projeto do Lovable" : "Trocar projeto do Lovable",
-          () => onChangeProject(project),
-          {
-            permission: "gerar",
-            title: "O site foi refeito num projeto novo do Lovable: aponta o site para ele, mantendo o link do cliente.",
-          },
-        )
-      : null,
-    onLinkSite
-      ? item("link-site", <Link2 />, hasSite ? "Vincular outro site existente" : "Vincular site existente", () => onLinkSite(project), {
-          permission: "gerar",
-          title: "Liga um site feito fora do painel — no Lovable ou em outro repositório — a este projeto.",
-        })
-      : null,
-  ].filter(Boolean);
+    item("generate", <Sparkles />, hasSite ? "Gerar outro site" : "Gerar site", () => onGenerate(project), {
+      permission: "gerar",
+      title: "Abre a tela de geração: o prompt, os anexos e o motor.",
+      unavailable: fromPanel ? "Projeto criado no painel gera com o Claude (item abaixo)." : null,
+    }),
+    item("claude-generate", <ClaudeIcon />, "Gerar site com o Claude", onGenerateWithClaude && (() => onGenerateWithClaude(project)), {
+      permission: "gerar",
+      title: "O Claude lê os arquivos do projeto, escreve o briefing e, depois de revisado, gera o site.",
+    }),
+    item("reply", <MessageSquareReply />, "Responder ao agente", () => onReply(project), {
+      permission: "gerar",
+      unavailable: stage === "awaiting-input" ? null : "Só quando o agente do Lovable para e pede uma resposta.",
+    }),
+    item("claude", claudeSite ? <PencilLine /> : <ClaudeIcon />, claudeSite ? "Ajustar com o Claude" : "Abrir no Claude", onOpenClaude && (() => onOpenClaude(project)), {
+      title: claudeSite ? "Pedir ajuste, validar, ver as telas e o histórico do site." : "Acompanhar a execução, revisar o briefing, aprovar a direção.",
+      unavailable: project.claude || fromPanel || claudeSite ? null : "O projeto ainda não passou pelo Claude.",
+    }),
+    github,
+    ...(fromPanel && project.purpose !== "files"
+      ? [
+          item("copy-site", <CopyPlus />, project.copy ? "Ver a cópia fiel do site" : "Copiar um site existente", onOpenCopy && (() => onOpenCopy(project)), {
+            title: "Traz para este projeto um site igual a outro que já existe, pelo endereço ou pelos arquivos, e mede o quanto saiu igual.",
+          }),
+        ]
+      : []),
+    ...(fromPanel
+      ? [
+          item(
+            "extract-site",
+            <ScanText />,
+            project.extraction ? "Ver o conteúdo extraído de um site" : "Extrair o conteúdo de um site",
+            onOpenExtraction && (() => onOpenExtraction(project)),
+            {
+              title: "Guarda neste projeto os textos, imagens, páginas e documentos de um site no ar, para o Claude criar um site novo com eles.",
+            },
+          ),
+        ]
+      : []),
+    item(
+      "change",
+      <Replace />,
+      isExternalSite(site) ? "Definir projeto do Lovable" : "Trocar projeto do Lovable",
+      onChangeProject && (() => onChangeProject(project)),
+      {
+        permission: "gerar",
+        title: "O site foi refeito num projeto novo do Lovable: aponta o site para ele, mantendo o link do cliente.",
+        unavailable: site?.id ? null : semSite,
+      },
+    ),
+    item("link-site", <Link2 />, hasSite ? "Vincular outro site existente" : "Vincular site existente", onLinkSite && (() => onLinkSite(project)), {
+      permission: "gerar",
+      title: "Liga um site feito fora do painel — no Lovable ou em outro repositório — a este projeto.",
+    }),
+  ];
+
+  const deliveryItems = [
+    item(
+      "create-link",
+      <Link2 />,
+      site?.sharePreviewUrl ? "Criar novo link" : "Criar link",
+      () => {
+        // Como no botão: o editor em outra aba, e o campo de colar em foco aqui.
+        if (editorUrl) window.open(editorUrl, "_blank", "noopener,noreferrer");
+        onCreateLink(project);
+      },
+      {
+        permission: "gerar",
+        title: "Abre o editor do Lovable para criar o Share preview e cola o link aqui.",
+        unavailable: !site ? semSite : editorUrl ? null : "Só para sites do Lovable; os outros têm o link na área de aprovação.",
+      },
+    ),
+    item(
+      "approval",
+      <Eye />,
+      inApprovalArea ? "Publicar de novo na área de aprovação" : "Publicar na área de aprovação",
+      onPublishToApprovalArea && (() => void run(() => onPublishToApprovalArea(project))),
+      {
+        permission: "publicar",
+        disabled: busy,
+        title: "Publica o site numa pasta da área de aprovação; o link do cliente passa a ser ela.",
+        unavailable: !onPublishToApprovalArea
+          ? "A área de aprovação não está configurada (Configurações → Área de aprovação)."
+          : site?.id
+            ? null
+            : semSite,
+      },
+    ),
+    item("verify", <RefreshCw />, "Verificar link", () => void run(() => onVerifyLink(project)), {
+      disabled: busy,
+      title: "Confere se o link do cliente abre.",
+      unavailable: !site?.id ? semSite : site.sharePreviewUrl || clientUrl ? null : "Ainda não há link do cliente.",
+    }),
+    item("send", <Send />, site?.deliveredAt ? "Enviar de novo ao cliente" : "Enviar ao cliente", () => void run(() => onSendToClient(project)), {
+      permission: "gerar",
+      disabled: busy,
+      title: "Copia a mensagem com o link e registra a entrega.",
+      unavailable: !site?.id ? semSite : clientUrl ? null : "Ainda não há link do cliente.",
+    }),
+    item("publish", <Rocket />, "Publicar no domínio", () => onPublish(project), {
+      permission: "publicar",
+      unavailable: hasSite ? null : semSite,
+    }),
+  ];
 
   const projectItems = [
-    onShowTimeline ? item("timeline", <History />, "Linha do tempo", () => onShowTimeline(project)) : null,
+    item("timeline", <History />, "Linha do tempo", onShowTimeline && (() => onShowTimeline(project))),
     item("edit", <Pencil />, "Editar informações", () => onEdit(project), { permission: "organizar" }),
-    onToggleHidden
-      ? project.details?.hidden
-        ? item("unhide", <Eye />, "Mostrar de novo", () => onToggleHidden(project), { permission: "organizar" })
-        : item("hide", <EyeOff />, "Ocultar projeto", () => onToggleHidden(project), {
-            permission: "organizar",
-            title: "Tira o projeto da lista, dos contadores, do Dashboard e do relatório. Ele volta pela aba Ocultos.",
-          })
-      : null,
-    project.brief ? item("copy-brief", <ClipboardCopy />, "Copiar prompt", () => void copyBrief(project)) : null,
-    fromPanel && onDeleteProject
-      ? item("delete", <Trash2 />, "Excluir projeto", () => onDeleteProject(project), { permission: "organizar", destructive: true })
-      : null,
-  ].filter(Boolean);
+    project.details?.hidden
+      ? item("unhide", <Eye />, "Mostrar de novo", onToggleHidden && (() => onToggleHidden(project)), { permission: "organizar" })
+      : item("hide", <EyeOff />, "Ocultar projeto", onToggleHidden && (() => onToggleHidden(project)), {
+          permission: "organizar",
+          title: "Tira o projeto da lista, dos contadores, do Dashboard e do relatório. Ele volta pela aba Ocultos.",
+        }),
+    item("files", <FolderOpen />, "Abrir arquivos", onOpenFiles && (() => onOpenFiles(project))),
+    item("copy-brief", <ClipboardCopy />, "Copiar prompt", () => void copyBrief(project), {
+      unavailable: project.brief ? null : "O projeto ainda não tem prompt.",
+    }),
+    item(
+      "open-collection",
+      <Layers />,
+      "Abrir coleta do site",
+      onOpenProjectById && (() => project.domainSite && onOpenProjectById(project.domainSite.projectId)),
+      { unavailable: stage === "other-collection" && project.domainSite ? null : "Não há outra coleta deste domínio com o site." },
+    ),
+    item("delete", <Trash2 />, "Excluir projeto", onDeleteProject && (() => onDeleteProject(project)), {
+      permission: "organizar",
+      destructive: true,
+      unavailable: fromPanel ? null : "Só projetos criados no painel podem ser excluídos.",
+    }),
+  ];
 
   const openItems = [
-    editor ? (
-      <DropdownMenuItem key="lovable" asChild>
-        <a href={editor} target="_blank" rel="noreferrer">
-          <LovableIcon />
-          Abrir no Lovable
-        </a>
-      </DropdownMenuItem>
-    ) : null,
-    repoUrl ? (
-      <DropdownMenuItem key="github" asChild>
-        <a href={repoUrl} target="_blank" rel="noreferrer" title={repo ?? undefined}>
-          <GitHubIcon />
-          Abrir repositório no GitHub
-        </a>
-      </DropdownMenuItem>
-    ) : null,
-    !fromPanel && project.webViewLink && step.label !== "Abrir no Drive" ? (
-      <DropdownMenuItem key="drive" asChild>
-        <a href={project.webViewLink} target="_blank" rel="noreferrer">
-          <GoogleDriveIcon />
-          Abrir no Drive
-        </a>
-      </DropdownMenuItem>
-    ) : null,
-  ].filter(Boolean);
+    linkItem("site", <Globe />, "Site no domínio", liveUrl, "O site ainda não está no ar no domínio."),
+    linkItem("client-link", <ExternalLink />, "Link do cliente", clientUrl, hasSite ? "Ainda não há link do cliente." : semSite),
+    linkItem("lovable", <LovableIcon />, "Lovable", editor, "Este site não tem projeto no Lovable."),
+    linkItem("github", <GitHubIcon />, "Repositório no GitHub", repoUrl, "O site ainda não foi ao GitHub.", repo ?? undefined),
+    linkItem("run", <Activity />, "Execução no GitHub", runUrl, "Nenhuma publicação ou prévia rodou ainda."),
+    linkItem(
+      "drive",
+      <GoogleDriveIcon />,
+      "Pasta no Drive",
+      fromPanel ? null : project.webViewLink,
+      fromPanel ? "Projeto criado no painel, sem pasta no Drive." : "A pasta do Drive não tem endereço.",
+    ),
+  ];
+
+  const group = (label: string, items: ReactNode[], separator = false) => (
+    <>
+      {separator && <DropdownMenuSeparator />}
+      <DropdownMenuGroup>
+        <DropdownMenuLabel>{label}</DropdownMenuLabel>
+        {items}
+      </DropdownMenuGroup>
+    </>
+  );
 
   return (
     <div
       className={cn("flex min-w-0 justify-end", uniform ? "items-start gap-2" : "items-center gap-1", className)}
       onClick={(event) => event.stopPropagation()}
     >
+      {beside}
       {!stepInView && (
         <div className={cn("min-w-0", below != null && "w-step space-y-1.5")}>
           <DisabledHint reason={reason}>
@@ -423,6 +558,8 @@ export function ProjectActions({
               variant={variant}
               disabled={Boolean(reason) || busy}
               onClick={() => act(step)}
+              // Quando o rótulo é curto demais para dizer tudo, a dica diz por extenso.
+              title={step.hint}
               className={cn(uniform && "w-step justify-center")}
             >
               {busy ? <Loader2 className="animate-spin" /> : createElement(stepIcon(step))}
@@ -434,7 +571,7 @@ export function ProjectActions({
       )}
       {/* Na lista, um fio separa o passo do menu: o botão faz o próximo passo,
           o "⋯" guarda o resto. Na tabela (com os endereços embaixo) ele é igual
-          ao fio das colunas: sobe os 16px do recuo da célula até a linha de
+          ao fio das colunas: sobe os 12px do recuo da célula até a linha de
           cima e tem os mesmos 44px (`cell-divider`), terminando na base do
           botão. No cartão do celular, sem linha de cima, fica na altura do
           botão, centrado nele. */}
@@ -443,7 +580,7 @@ export function ProjectActions({
           aria-hidden
           className={cn(
             "w-px shrink-0 bg-border",
-            below != null ? "-mt-4 h-11" : "mt-1 h-5 pointer-coarse:mt-3",
+            below != null || beside != null ? "-mt-3 h-11" : "mt-1 h-5 pointer-coarse:mt-3",
           )}
         />
       )}
@@ -460,29 +597,29 @@ export function ProjectActions({
             <MoreHorizontal />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-64">
-          {siteItems.length > 0 && (
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Site</DropdownMenuLabel>
-              {siteItems}
-            </DropdownMenuGroup>
-          )}
-          {siteItems.length > 0 && <DropdownMenuSeparator />}
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>Projeto</DropdownMenuLabel>
-            {projectItems}
-          </DropdownMenuGroup>
-          {openItems.length > 0 && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>Abrir em</DropdownMenuLabel>
-                {openItems}
-              </DropdownMenuGroup>
-            </>
-          )}
+        {/* Todas as ações, sempre no mesmo lugar: duas colunas a partir de
+            640px — o site e o link de um lado, o projeto e os endereços do
+            outro —, uma só no celular. */}
+        <DropdownMenuContent align="end" className="w-64 sm:grid sm:w-136 sm:grid-cols-2 sm:gap-x-1">
+          <div className="min-w-0">
+            {group("Site", siteItems)}
+            {group("Link e publicação", deliveryItems, true)}
+          </div>
+          <div className="min-w-0">
+            <DropdownMenuSeparator className="sm:hidden" />
+            {group("Projeto", projectItems)}
+            {group("Abrir em", openItems, true)}
+          </div>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
   );
 }
+
+/**
+ * A ação que não vale para o projeto: cinza, sem cor de marca, e o cursor diz
+ * que não responde. O ponteiro continua chegando nela só para o tooltip do
+ * motivo aparecer — o menu não a seleciona.
+ */
+const unavailableClass =
+  "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed data-disabled:text-muted-foreground data-disabled:grayscale";

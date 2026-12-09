@@ -17,6 +17,11 @@ import { cn } from "@/lib/utils";
  * `asideFirst`: abaixo de 1600 px a coluna lateral vem antes do conteúdo —
  * para quando ela é o índice da página (Configurações), que embaixo de tudo
  * não serviria para nada.
+ *
+ * `fill`: com a coluna ao lado (`lateral:`), as duas tomam a altura que sobra
+ * numa página da altura da janela (um `main` em coluna flex), e quem está
+ * dentro rola por conta própria — o conteúdo e a coluna lateral viram colunas
+ * flex de altura fechada.
  */
 export function PageColumns({
   children,
@@ -24,6 +29,7 @@ export function PageColumns({
   asideLabel,
   asideFirst = false,
   asideClassName,
+  fill = false,
 }: {
   children: ReactNode;
   aside?: ReactNode;
@@ -31,17 +37,24 @@ export function PageColumns({
   asideLabel: string;
   asideFirst?: boolean;
   asideClassName?: string;
+  fill?: boolean;
 }) {
   return (
-    <div className="grid items-start gap-5 lateral:grid-aside">
+    <div
+      className={cn(
+        "grid items-start gap-5 lateral:grid-aside",
+        fill && "lateral:min-h-0 lateral:flex-1 lateral:grid-rows-[minmax(0,1fr)] lateral:items-stretch",
+      )}
+    >
       {/* min-w-0: item de grade nasce com min-width auto, e um nome longo
           esticaria a coluna até a tela ganhar rolagem de lado. */}
-      <div className="min-w-0 space-y-5">{children}</div>
+      <div className={cn("min-w-0 space-y-5", fill && "lateral:flex lateral:min-h-0 lateral:flex-col")}>{children}</div>
       {aside && (
         <aside
           aria-label={asideLabel}
           className={cn(
             "grid min-w-0 items-start gap-4 md:grid-cols-2 lateral:grid-cols-1",
+            fill && "lateral:flex lateral:min-h-0 lateral:flex-col lateral:items-stretch",
             asideFirst && "order-first lateral:order-none",
             asideClassName,
           )}

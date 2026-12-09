@@ -1,5 +1,5 @@
 import { Fragment, memo, type ReactNode } from "react";
-import { EyeOff, FolderTree, StickyNote, UserRound } from "lucide-react";
+import { Copy, EyeOff, FolderTree, StickyNote, UserRound } from "lucide-react";
 import type { Project } from "@/lib/api";
 import type { TagsController } from "@/features/tags/use-tags";
 import { describeMaterial, formatDate, pluralize, projectIdentity } from "@/lib/format";
@@ -18,25 +18,33 @@ import { StageBadge } from "./stage-badge";
 import { stageOf, toneClass, type StageView } from "./stage";
 
 /**
- * A lista de projetos: uma tabela a partir de 900px e, abaixo disso, cartões
+ * A lista de projetos: uma tabela a partir de 810px e, abaixo disso, cartões
  * compactos com a mesma informação na mesma ordem — projeto, etapa, última
  * atividade, próximo passo e a ação.
  *
  * A coluna do projeto é a que cresce: as outras têm largura fixa, a medida
  * do que cabe nelas (o selo mais longo, a frase do passo em três linhas, o
- * botão e o "⋯"). Dentro dela, três camadas — o domínio; uma
- * linha de apoio (o nome, quando é outro, e o material); e os selos (a
- * ferramenta do site e as tags) numa linha só deles. Abaixo de 1280px a
- * última atividade desce para baixo do selo de etapa, para o nome não ser
- * espremido. O botão da ação tem sempre a mesma largura. Um fio vertical
- * curto separa as colunas em cada linha (`cell-divider`), com o mesmo recuo
- * de 12px dos dois lados e sem encostar nas linhas horizontais.
+ * botão com os dois endereços ao lado e o "⋯", numa linha só). Cada célula
+ * tem no máximo duas linhas de texto, para a linha ficar baixa: no projeto, o
+ * domínio com os selos (a ferramenta do site e as tags) logo depois dele, e
+ * embaixo a origem com o material e as anotações da equipe. Abaixo de 1152px
+ * a última atividade desce para baixo do selo de etapa, numa linha só, para o
+ * nome não ser espremido. O botão da ação tem sempre a mesma largura. Um fio
+ * vertical curto separa as colunas em cada linha (`cell-divider`), preso à
+ * linha de cima.
  *
- * As faixas de data (Hoje, Ontem, 7 dias…) são uma barra cinza dentro da
- * tabela; a partir de 1968px (`margem:`), quando sobra espaço à esquerda do
- * contêiner, o nome da faixa sai para a margem, sobre um fio que continua a
- * borda onde a faixa começa — com 2px, um degrau acima do 1px que separa os
- * projetos — e a barra fica só para o leitor de tela.
+ * As faixas de data (Hoje, Ontem, 7 dias…) são um rótulo de seção no fundo do
+ * cartão, no desenho do cabeçalho da tabela: texto pequeno, a contagem em
+ * cinza, respiro em cima e o fio de 1px embaixo — sem barra preenchida nem
+ * linha grossa, que pesavam mais que os próprios projetos. A faixa se separa
+ * deles pela altura e pela tipografia.
+ * Ela fica presa ao topo enquanto a faixa rola: o da página abaixo de 1440px,
+ * e o da própria lista a partir dali (`lateral:`), onde a página tem a altura
+ * da janela e a lista rola dentro do cartão, com o cabeçalho da tabela preso
+ * em cima e a faixa logo abaixo dele.
+ *
+ * As linhas alternam o fundo (o branco do cartão e `card-alt`) ao longo da
+ * lista inteira, e não por faixa.
  *
  * Substitui a grade de cartões e a tabela antigas. A grade gastava seis
  * linhas fixas por projeto para dizer menos que uma linha daqui, e a
@@ -82,12 +90,15 @@ export function ProjectTable({
   const selecting = selectedIds.size > 0;
   const faixas = groupDate
     ? groupByDate(projects, groupDate, reference)
-    : [{ key: "todos", label: "", short: "", items: projects }];
+    : [{ key: "todos", label: "", items: projects }];
   // A cascata de chegada: a posição na lista, até a 8ª (160ms no total).
   const ordem = new Map(projects.map((project, index) => [project.id, index]));
+  // O fundo alternado segue a ordem em que as linhas aparecem, faixa após faixa.
+  const naTela = new Map(faixas.flatMap((faixa) => faixa.items).map((project, index) => [project.id, index]));
   const row = (project: Project) => ({
     key: project.id,
     delay: Math.min(ordem.get(project.id) ?? 0, 8) * 20,
+    alt: (naTela.get(project.id) ?? 0) % 2 === 1,
     project,
     tags,
     tagUsage,
@@ -103,21 +114,26 @@ export function ProjectTable({
     <>
       <table className="hidden w-full table-fixed text-sm tabela:table">
         <caption className="sr-only">Projetos, com a etapa, a última atividade e o próximo passo de cada um</caption>
+        {/* O projeto fica com o que sobra; a situação tem três linhas de frase, e
+            a ação, os dois ícones, o botão do passo e o "⋯". */}
         <colgroup>
           <col className="w-11" />
           <col />
-          <col className="w-40" />
-          <col className="hidden w-44 xl:table-column" />
-          <col className="w-72" />
-          <col className="w-64" />
+          <col className="w-44" />
+          <col className="hidden w-48 xl:table-column" />
+          <col className="w-84" />
+          <col className="w-action" />
         </colgroup>
-        <thead className="text-xs text-muted-foreground">
-          <tr className="border-b">
+        {/* Preso ao topo da lista quando ela rola dentro do cartão (`lateral:`).
+            A linha de baixo vira sombra ali: a borda de uma célula presa fica
+            para trás na rolagem. */}
+        <thead className="text-xs text-muted-foreground lateral:sticky lateral:top-0 lateral:z-20 lateral:bg-card lateral:shadow-[inset_0_-1px_0_var(--color-border)]">
+          <tr className="border-b lateral:border-b-0">
             <th scope="col" className="py-2 pl-4 text-left">
               <span className="sr-only">Seleção</span>
             </th>
             <Th>Projeto</Th>
-            <Th>Etapa</Th>
+            <Th className="text-center">Etapa</Th>
             <Th className="hidden xl:table-cell">Última atividade</Th>
             <Th>Situação</Th>
             <Th className="pr-4 text-right">Ação</Th>
@@ -127,33 +143,29 @@ export function ProjectTable({
           {faixas.map((faixa) => (
             <Fragment key={faixa.key}>
               {groupDate && (
-                <tr className="border-b margem:border-b-0">
-                  {/* Presa ao topo enquanto a faixa rola: diz de quando é o que está na tela.
-                      Ocupa as colunas visíveis — cinco, e seis quando a da última atividade
-                      aparece: passar disso criaria uma coluna fantasma, que espreme as outras.
-                      Com o nome na margem, ela continua aqui só para o leitor de tela. */}
+                <tr>
+                  {/* Presa ao topo enquanto a faixa rola (na lista, logo abaixo do
+                      cabeçalho): diz de quando é o que está na tela. Ocupa as colunas
+                      visíveis — cinco, e seis quando a da última atividade aparece:
+                      passar disso criaria uma coluna fantasma, que espreme as outras. */}
                   {[
                     { span: 5, className: "xl:hidden" },
-                    { span: 6, className: "hidden xl:table-cell margem:sr-only" },
+                    { span: 6, className: "hidden xl:table-cell" },
                   ].map((celula) => (
                     <th
                       key={celula.span}
                       colSpan={celula.span}
                       scope="colgroup"
-                      className={cn(
-                        "sticky top-14 z-10 bg-muted px-4 py-1.5 text-left text-xs font-semibold",
-                        celula.className,
-                      )}
+                      className={cn("sticky top-14 z-10 text-left lateral:top-8", faixaClass, celula.className)}
                     >
-                      {faixa.label}
-                      <span className="ml-2 font-normal text-muted-foreground tabular-nums">{faixa.items.length}</span>
+                      <FaixaLabel faixa={faixa} />
                     </th>
                   ))}
                 </tr>
               )}
-              {faixa.items.map((project, index) => {
+              {faixa.items.map((project) => {
                 const props = row(project);
-                return <ProjectRow {...props} key={props.key} margin={groupDate && index === 0 ? faixa.short : undefined} />;
+                return <ProjectRow {...props} key={props.key} />;
               })}
             </Fragment>
           ))}
@@ -164,9 +176,8 @@ export function ProjectTable({
         {faixas.map((faixa) => (
           <section key={faixa.key} aria-label={faixa.label || "Projetos"}>
             {groupDate && (
-              <h3 className="sticky top-26 z-10 border-b bg-muted px-4 py-1.5 text-xs font-semibold md:top-14">
-                {faixa.label}
-                <span className="ml-2 font-normal text-muted-foreground tabular-nums">{faixa.items.length}</span>
+              <h3 className={cn("sticky top-26 z-10 md:top-14", faixaClass)}>
+                <FaixaLabel faixa={faixa} />
               </h3>
             )}
             <ul className="divide-y border-b last:border-b-0" aria-label={faixa.label || "Projetos"}>
@@ -182,19 +193,18 @@ export function ProjectTable({
   );
 }
 
-/**
- * O nome da faixa na margem, à esquerda do cartão: assentado sobre um fio que
- * continua a borda de cima da linha onde a faixa começa. Só a partir de
- * `margem:`; abaixo disso a faixa é a barra cinza. É só desenho — o leitor
- * de tela lê a barra.
+/*
+ * A faixa no fundo do cartão, com o respiro em cima: o rótulo fica junto dos
+ * projetos dele, longe dos de antes. O fio de baixo é o do cabeçalho da
+ * tabela, em sombra, porque a borda de uma célula presa fica para trás.
  */
-function MarginLabel({ children }: { children: string }) {
+const faixaClass = "bg-card px-4 pt-4 pb-1.5 text-xs font-semibold shadow-[inset_0_-1px_0_var(--color-border)]";
+
+function FaixaLabel({ faixa }: { faixa: { label: string; items: unknown[] } }) {
   return (
-    <span
-      aria-hidden
-      className="absolute right-full bottom-full hidden w-lane truncate border-b-2 pr-3 pb-1 text-right text-section text-foreground margem:block"
-    >
-      {children}
+    <span className="flex items-baseline gap-1.5">
+      {faixa.label}
+      <span className="font-normal text-muted-foreground tabular-nums">{faixa.items.length}</span>
     </span>
   );
 }
@@ -218,8 +228,8 @@ type RowProps = {
   selecting: boolean;
   onToggleSelect: (projectId: string) => void;
   actions: ProjectActionHandlers;
-  /** O nome curto da faixa de data, na primeira linha dela: vai para a margem. */
-  margin?: string;
+  /** Linha de posição ímpar na lista: o fundo alternado. */
+  alt?: boolean;
   /**
    * O atraso da chegada, em ms. Uma linha sobe esmaecendo só quando entra na
    * tela (outra aba, outro filtro, a primeira leitura); a releitura da lista
@@ -334,13 +344,19 @@ function ActivityText({
   compact?: boolean;
 }) {
   if (!activity) return compact ? null : <span className="text-muted-foreground">—</span>;
+  const titulo = [activity.title, activity.detail].filter(Boolean).join(" · ");
+  // Sob o selo, numa linha só: quando e o quê, como no cartão do celular.
+  if (compact) {
+    return (
+      <p className={cn("truncate text-xs text-muted-foreground", className)} title={titulo}>
+        <When at={activity.at} className="text-foreground" /> · {activity.title}
+      </p>
+    );
+  }
   return (
-    <div className={cn("min-w-0 space-y-0.5", compact && "text-xs", className)}>
-      <When at={activity.at} className={compact ? "text-foreground" : "font-medium"} />
-      <p
-        className={cn("text-xs text-muted-foreground", compact ? "line-clamp-1" : "line-clamp-2")}
-        title={[activity.title, activity.detail].filter(Boolean).join(" · ")}
-      >
+    <div className={cn("min-w-0 space-y-0.5", className)}>
+      <When at={activity.at} className="font-medium" />
+      <p className="truncate text-xs text-muted-foreground" title={titulo}>
         {activity.title}
         {activity.by ? ` · ${activity.by}` : ""}
       </p>
@@ -348,20 +364,46 @@ function ActivityText({
   );
 }
 
+/**
+ * Outra coleta do mesmo domínio chegou antes desta: o cliente mandou o
+ * material de novo. Fica na linha dos selos, no desenho das tags, mas não é
+ * uma — o painel calcula, ninguém aplica nem tira.
+ */
+function DuplicateBadge({ project }: { project: Project }) {
+  if (!project.duplicate) return null;
+  return (
+    <span
+      className="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-sm border bg-card px-1.5 text-2xs font-medium text-foreground/80"
+      title={`Outra coleta de ${project.domain ?? "este domínio"} chegou antes desta.`}
+    >
+      <Copy className="size-3" aria-hidden />
+      Duplicado
+    </span>
+  );
+}
+
 function ProjectName({
   title,
   subtitle,
   fullName,
+  isNew,
   onClick,
 }: {
   title: string;
   /** O nome do projeto, quando é outro que o domínio: vai ao lado dele, mais leve. */
   subtitle: string;
   fullName: string;
+  /** Ninguém abriu ainda: a bolinha amarela à esquerda do nome. */
+  isNew: boolean;
   onClick: () => void;
 }) {
   return (
     <div className="flex min-w-0 items-baseline gap-2">
+      {isNew && (
+        <span className="size-2 shrink-0 self-center rounded-full bg-yellow-400" title="Novo — ninguém abriu ainda">
+          <span className="sr-only">Novo, ainda não aberto:</span>
+        </span>
+      )}
       {/* A linha inteira responde ao clique, mas é este botão que entra na
           ordem do teclado. */}
       <button
@@ -394,7 +436,7 @@ const ProjectRow = memo(function ProjectRow({
   selecting,
   onToggleSelect,
   actions,
-  margin,
+  alt = false,
   delay = 0,
 }: RowProps) {
   const { identity, stage, activity, title, subtitle, material } = useRowData(project);
@@ -406,15 +448,11 @@ const ProjectRow = memo(function ProjectRow({
       onClick={abrir}
       style={{ animationDelay: `${delay}ms` }}
       className={cn(
-        "group/row h-row animate-rise cursor-pointer border-b align-top transition-colors last:border-b-0 hover:bg-muted/50",
-        selected && "bg-primary/5 hover:bg-primary/8",
-        // A primeira linha de cada faixa: a borda de cima é a linha da data,
-        // que na margem leva o nome da faixa.
-        margin && "margem:border-t-2",
+        "group/row h-row-narrow animate-rise xl:h-row cursor-pointer border-b align-top transition-colors last:border-b-0 hover:bg-muted/50",
+        selected ? "bg-primary/5 hover:bg-primary/8" : alt && "bg-card-alt",
       )}
     >
-      <td className="relative py-4 pr-3 pl-4">
-        {margin && <MarginLabel>{margin}</MarginLabel>}
+      <td className="py-3 pr-3 pl-4">
         <Checkbox
           checked={selected}
           onClick={(event) => event.stopPropagation()}
@@ -423,31 +461,50 @@ const ProjectRow = memo(function ProjectRow({
           className="mt-0.5"
         />
       </td>
-      <td className="cell-divider px-3 py-4">
-        <ProjectName title={title} subtitle={subtitle} fullName={fullName} onClick={abrir} />
-        <ProjectOrigin project={project} material={material} className="mt-1" />
-        {/* Os selos numa linha só deles, com as anotações da equipe no fim: a
-            linha tem altura fixa, e o que não cabe vira "+N" ou reticências. */}
-        <div className="mt-2 flex h-5 min-w-0 items-center gap-1.5 overflow-hidden">
-          <SiteEngineBadges project={project} />
-          <ProjectTags project={project} tags={tags} usage={tagUsage} onChange={onTagsChange} singleLine quietAdd className="min-w-0 shrink" />
-          <ProjectNotes project={project} className="ml-1.5 shrink" />
+      <td className="cell-divider px-3 py-3">
+        {/* Duas linhas: o domínio com os selos logo depois dele (o nome nunca
+            cede lugar aos selos: o que não cabe deles vira "+N" ou some no
+            corte); embaixo, a origem com o material e, no fim, as anotações
+            da equipe. Os selos esmaecem no último rem: quando a coluna aperta,
+            o corte some em vez de partir um selo ao meio. */}
+        <div className="flex h-5 min-w-0 items-center gap-2">
+          <ProjectName title={title} subtitle={subtitle} fullName={fullName} isNew={project.isNew} onClick={abrir} />
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden [mask-image:linear-gradient(to_right,black_calc(100%-1rem),transparent)]">
+            <DuplicateBadge project={project} />
+            <SiteEngineBadges project={project} />
+            <ProjectTags
+              project={project}
+              tags={tags}
+              usage={tagUsage}
+              onChange={onTagsChange}
+              singleLine
+              maxVisible={1}
+              quietAdd
+              className="min-w-0 shrink"
+            />
+          </div>
+        </div>
+        <div className="mt-1 flex min-w-0 items-center gap-3">
+          <ProjectOrigin project={project} material={material} compact />
+          <ProjectNotes project={project} className="max-w-1/2 shrink-0" />
         </div>
       </td>
-      <td className="cell-divider px-3 py-4">
-        <StageBadge view={stage} />
-        {/* Sem a coluna própria (abaixo de 1280px), a última atividade fica sob a etapa. */}
-        <ActivityText activity={activity} className="mt-2 xl:hidden" compact />
+      {/* O selo na largura da coluna, o mesmo para todas as etapas, e no meio
+          da altura da linha — abaixo de 1152px, com a atividade embaixo, no topo. */}
+      <td className="cell-divider px-3 py-3 xl:align-middle">
+        <StageBadge view={stage} className="flex w-full justify-center" />
+        {/* Sem a coluna própria (abaixo de 1152px), a última atividade fica sob a etapa. */}
+        <ActivityText activity={activity} className="mt-1.5 xl:hidden" compact />
       </td>
-      <td className="cell-divider hidden px-3 py-4 xl:table-cell">
+      <td className="cell-divider hidden px-3 py-3 xl:table-cell">
         <ActivityText activity={activity} />
       </td>
-      <td className="cell-divider px-3 py-4">
+      <td className="cell-divider px-3 py-3">
         <NextStepText project={project} stage={stage} approvalAreaReady={Boolean(actions.onPublishToApprovalArea)} />
       </td>
-      <td className="cell-divider py-4 pr-4 pl-3">
-        {/* Sob o botão do passo, na mesma largura: o fio e o "⋯" ficam à direita dele. */}
-        <ProjectActions project={project} {...actions} uniform below={<ProjectLinks project={project} />} />
+      <td className="cell-divider py-3 pr-4 pl-3">
+        {/* Os endereços, o botão do passo e o "⋯", nessa ordem, numa linha só. */}
+        <ProjectActions project={project} {...actions} uniform beside={<ProjectLinks project={project} layout="inline" />} />
       </td>
     </tr>
   );
@@ -463,6 +520,7 @@ const ProjectCardItem = memo(function ProjectCardItem({
   selecting,
   onToggleSelect,
   actions,
+  alt = false,
   delay = 0,
 }: RowProps) {
   const { identity, stage, activity, title, subtitle, material } = useRowData(project);
@@ -475,7 +533,7 @@ const ProjectCardItem = memo(function ProjectCardItem({
       style={{ animationDelay: `${delay}ms` }}
       className={cn(
         "h-card animate-rise cursor-pointer space-y-2.5 overflow-hidden px-4 py-3.5 transition-colors pointer-coarse:h-card-touch",
-        selected && "bg-primary/5",
+        selected ? "bg-primary/5" : alt && "bg-card-alt",
       )}
     >
       <div className="flex items-start gap-3">
@@ -487,7 +545,7 @@ const ProjectCardItem = memo(function ProjectCardItem({
           className="mt-0.5"
         />
         <div className="min-w-0 flex-1">
-          <ProjectName title={title} subtitle={subtitle} fullName={fullName} onClick={abrir} />
+          <ProjectName title={title} subtitle={subtitle} fullName={fullName} isNew={project.isNew} onClick={abrir} />
         </div>
         <StageBadge view={stage} className="max-w-1/2" />
       </div>
@@ -509,6 +567,7 @@ const ProjectCardItem = memo(function ProjectCardItem({
       />
       {/* Os selos numa linha deles, como na tabela, com as anotações no fim. */}
       <div className="flex h-5 min-w-0 items-center gap-1.5 overflow-hidden pl-7">
+        <DuplicateBadge project={project} />
         <SiteEngineBadges project={project} />
         <ProjectTags project={project} tags={tags} usage={tagUsage} onChange={onTagsChange} singleLine className="min-w-0 shrink" />
         <ProjectNotes project={project} className="ml-1.5 shrink" />

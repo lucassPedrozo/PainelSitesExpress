@@ -19,6 +19,7 @@ import { DisabledHint, Reason } from "@/components/disabled-hint";
 import { ErrorNotice } from "@/components/page-header";
 import { Segmented } from "@/components/segmented";
 import { Button } from "@/components/ui/button";
+import { siteHost, sitesInText } from "./briefing-gaps";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -279,6 +280,27 @@ function BriefingRequest({
               Entram no pedido. O Claude só lê páginas da web dos endereços citados aqui; sem endereço, ele
               não acessa a rede.
             </p>
+            {sitesInText(texto)
+              .filter((endereco) => !observacoes.toLowerCase().includes(siteHost(endereco)))
+              .map((endereco) => (
+                <div key={endereco} className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs">
+                  <span className="min-w-0 flex-1">
+                    As informações citam <span className="font-medium break-all">{siteHost(endereco)}</span>. Se for o
+                    site atual do cliente, ele costuma ter o catálogo, os preços, a cidade e o horário.
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setObservacoes((atual) => `${atual.trim() ? `${atual.trim()}\n` : ""}Use o conteúdo de ${siteHost(endereco)}.`);
+                      changed();
+                    }}
+                  >
+                    Ler este site
+                  </Button>
+                </div>
+              ))}
           </div>
 
           <fieldset className="space-y-2">

@@ -204,7 +204,7 @@ describe("motor Claude — o selo e o próximo passo de cada situação", () => 
           claude: claude({ briefing: briefing("ok"), queue: item({ estado: "interrompida" }), lastRun: ultima({ status: "falha" }) }),
         }),
       ),
-    ).toEqual(["claude-interrupted", "Retomar ou descartar", true]);
+    ).toEqual(["claude-interrupted", "Retomar", true]);
 
     // Cancelar é uma escolha, não uma falha: o card volta ao que havia.
     expect(
@@ -346,14 +346,14 @@ describe("motor Claude — o selo e o próximo passo de cada situação", () => 
       return andamento?.kind === "agent" ? andamento.phases.map((fase) => `${fase.label}:${fase.state}`) : null;
     };
     const criticando = projeto({ claude: claude({ site: naRodada("critica", 1), queue: item({ tipo: "criticar" }) }) });
+    // Só as rodadas que já começaram: o site é entregue quando a crítica dá a nota, e não num número certo delas.
     expect(fases(criticando)).toEqual([
       "Direção criativa:done",
-      "Escrevendo o site:done",
+      "Escrevendo os textos:done",
+      "Construindo o site:done",
       "Revisando:done",
       "Crítica 1:active",
       "Refino 1:todo",
-      "Crítica 2:todo",
-      "Refino 2:todo",
     ]);
     expect(progressOf(criticando)).toMatchObject({ current: "Outra conversa do Claude avalia o site pronto" });
 
@@ -363,7 +363,8 @@ describe("motor Claude — o selo e o próximo passo de cada situação", () => 
     });
     expect(fases(refinoNaFila)).toEqual([
       "Direção criativa:done",
-      "Escrevendo o site:done",
+      "Escrevendo os textos:done",
+      "Construindo o site:done",
       "Revisando:done",
       "Crítica 1:done",
       "Refino 1:done",
@@ -372,17 +373,21 @@ describe("motor Claude — o selo e o próximo passo de cada situação", () => 
     ]);
     expect(progressOf(refinoNaFila)).toMatchObject({ title: "Na fila do Claude · 1º", queued: true });
 
-    // Continuando a criação de um site com rodadas: elas aparecem pela frente.
+    // Continuando a criação antes das rodadas: os textos já escritos, a construção em curso.
     const continuando = projeto({
-      claude: claude({ site: site({ delivered: false, phase: "geracao", round: 0, rounds: 1, next: "continuar" }), queue: item({ tipo: "continuar", etapa: "geracao" }) }),
+      claude: claude({ site: site({ delivered: false, phase: "geracao", round: 0, rounds: 5, next: "continuar" }), queue: item({ tipo: "continuar", etapa: "geracao" }) }),
     });
     expect(fases(continuando)).toEqual([
       "Direção criativa:done",
-      "Escrevendo o site:active",
+      "Escrevendo os textos:done",
+      "Construindo o site:active",
       "Revisando:todo",
-      "Crítica 1:todo",
-      "Refino 1:todo",
     ]);
+    // Na etapa de textos, é ela que aparece em curso.
+    const escrevendoTextos = projeto({
+      claude: claude({ site: site({ delivered: false, phase: "textos", round: 0, rounds: 5, next: "continuar" }), queue: item({ tipo: "continuar", etapa: "textos" }) }),
+    });
+    expect(fases(escrevendoTextos)?.slice(0, 2)).toEqual(["Direção criativa:done", "Escrevendo os textos:active"]);
   });
 
   it("a sequência que parou no meio pede alguém: o card diz o que falta e o passo é Continuar", () => {
@@ -417,9 +422,22 @@ describe("motor Claude — o selo e o próximo passo de cada situação", () => 
     expect(projectStatus(projeto({ claude: claude({ briefing: briefing("ok"), site: antigo }) })).stage).toBe("claude-brief-ready");
   });
 
+  it("no limite de rodadas sem a nota mínima, o card pede uma decisão em vez de voltar ao briefing", () => {
+    const parado = projeto({
+      claude: claude({ site: site({ delivered: false, phase: "abaixo_da_nota", round: 5, rounds: 5, next: null, belowScore: true, minScore: 9 }) }),
+    });
+    expect(etapaE(parado)).toEqual(["claude-below-score", "Decidir", true]);
+    expect(projectStatus(parado).detail).toMatch(/chegaram ao limite e o site ainda não tem nota 9 em todos os critérios\. Decida: mais rodadas, ou a entrega como está\./);
+    // Um resumo gravado antes do campo novo ainda cai aqui, pela fase.
+    const peloResumoAntigo = projeto({
+      claude: claude({ site: site({ delivered: false, phase: "abaixo_da_nota", round: 5, rounds: 5, next: null }) }),
+    });
+    expect(projectStatus(peloResumoAntigo).stage).toBe("claude-below-score");
+  });
+
   it("toda etapa nova tem rótulo, cor e lugar na ordem", () => {
     const novas = stageOrder.filter((stage) => stage.startsWith("claude-"));
-    expect(novas).toHaveLength(9);
+    expect(novas).toHaveLength(10);
     for (const stage of novas) {
       expect(stageLabels[stage]).toBeTruthy();
       expect(STAGES[stage]).toBeTruthy();
@@ -442,11 +460,12 @@ describe("motor Claude — andamento, fila de trabalho e avisos", () => {
     // O site novo ainda não diz quantas rodadas terá: elas entram como uma etapa só.
     expect(gerando?.kind === "agent" && gerando.phases.map((fase) => [fase.label, fase.state])).toEqual([
       ["Direção criativa", "done"],
-      ["Escrevendo o site", "active"],
+      ["Escrevendo os textos", "done"],
+      ["Construindo o site", "active"],
       ["Revisando", "todo"],
       ["Crítica e refino", "todo"],
     ]);
-    expect(gerando).toMatchObject({ title: "Gerando com o Claude", current: "Escrevendo o site" });
+    expect(gerando).toMatchObject({ title: "Gerando com o Claude", current: "Construindo o site" });
     // Antes de o claude abrir a primeira etapa, vale a primeira.
     const comecando = progressOf(projeto({ claude: claude({ queue: item({ tipo: "continuar" }) }) }));
     expect(comecando?.kind === "agent" && comecando.phases[0].state).toBe("active");

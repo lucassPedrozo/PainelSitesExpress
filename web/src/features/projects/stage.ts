@@ -128,6 +128,7 @@ export const STAGES: Record<ProjectStage, StageDef> = {
   "claude-brief-refused": { etapa: "geracao", group: "revisar" },
   "claude-approval": { etapa: "geracao", group: "revisar" },
   "claude-paused": { etapa: "geracao", group: "revisar" },
+  "claude-below-score": { etapa: "geracao", group: "revisar" },
   "claude-queued": { etapa: "geracao", group: "andamento", running: true },
   "claude-briefing": { etapa: "geracao", group: "andamento", running: true },
   "claude-building": { etapa: "geracao", group: "andamento", running: true },

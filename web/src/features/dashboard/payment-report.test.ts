@@ -42,6 +42,8 @@ const projeto = (id: string, over: Partial<Project> = {}): Project =>
     publication: null,
     webViewLink: "https://drive.exemplo/pasta",
     domainCollections: 1,
+    duplicate: false,
+    isNew: false,
     ...over,
   }) as unknown as Project;
 

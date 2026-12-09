@@ -1,4 +1,4 @@
-import { Link2 } from "lucide-react";
+import { CopyPlus, Link2 } from "lucide-react";
 import { ClaudeIcon, GitHubIcon, LovableIcon, type IconComponent } from "@/components/brand-icons";
 import type { Project } from "@/lib/api";
 import { pluralize } from "@/lib/format";
@@ -35,13 +35,23 @@ export function SiteEngineBadges({
   project,
   className,
 }: {
-  project: Pick<Project, "generations" | "domainSite">;
+  project: Pick<Project, "generations" | "domainSite" | "copy">;
   className?: string;
 }) {
   const engines = projectEngines(project);
-  if (engines.length === 0) return null;
+  const copy = project.copy?.state === "done" ? project.copy : null;
+  if (engines.length === 0 && !copy) return null;
   return (
     <span className={cn("inline-flex min-w-0 shrink-0 items-center gap-1", className)}>
+      {copy && (
+        <span
+          className="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-sm border bg-card px-1.5 text-2xs font-medium text-foreground/80"
+          title={copy.url ? `Cópia fiel de ${copy.url}` : "Cópia fiel de outro site, enviada em arquivos"}
+        >
+          <CopyPlus className="size-3" />
+          Cópia fiel
+        </span>
+      )}
       {engines.map((item) => {
         const Icon = iconOf(item);
         const pill = cn(

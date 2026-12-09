@@ -2,8 +2,6 @@ import { useState } from "react";
 import {
   Camera,
   CheckCheck,
-  ChevronLeft,
-  ChevronRight,
   ExternalLink,
   ImageOff,
   Loader2,
@@ -21,7 +19,9 @@ import { toast } from "sonner";
 import type { ClaudeProjectDetail, ClaudeRoute, ClaudeSite, Generation, Project } from "@/lib/api";
 import {
   abortClaudeStage,
+  acceptClaudeSite,
   adjustClaudeSite,
+  requestClaudeMoreRounds,
   setClaudeSiteType,
   approveClaudeDirection,
   captureClaudeSite,
@@ -48,25 +48,19 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { EmptyNotice } from "@/components/page-header";
 import { claudeRoundLabel, claudeStageLabel, isClaudeSite } from "@/features/projects/project-status";
 import { requestNotificationPermission } from "@/lib/notifications";
 import { cn } from "@/lib/utils";
 import { AdjustAttachments } from "./claude-adjust-attachments";
+import { ClaudeGallery } from "./claude-gallery";
 import { attachmentsPayload, useAdjustAttachments } from "./use-adjust-attachments";
+import { ProjectFilesForAdjustments } from "./project-files-for-adjustments";
+import { projectFilesSentence, useProjectFiles } from "./use-project-files";
 import { choicesSentence } from "./claude-options";
+import { critiqueScores, minScoreOf, scoreRounds, scoreTrend } from "./claude-pipeline";
 import { ClaudeCritiqueCard, ClaudePipelineLine } from "./claude-pipeline-view";
 import { TechnicalDetails } from "@/components/technical-details";
 import { ConfirmClaudeDialog } from "./claude-shared";
@@ -488,6 +482,9 @@ function githubState(project: Project): GitHubState | null {
   return { site, validado, enviado, pendente };
 }
 
+/** As duas vistas do site na aba: como ele está, e o que se pede a ele depois de pronto. */
+export type SiteView = "site" | "ajustes";
+
 /** O site no motor: o que já foi feito nele e o que dá para pedir agora. */
 export function ClaudeSiteCard({
   project,
@@ -495,8 +492,14 @@ export function ClaudeSiteCard({
   busy,
   onPush,
   primary = true,
+  view,
 }: Props & {
   onPush: () => void;
+  /**
+   * A vista que a aba está mostrando. As duas ficam montadas, para o rascunho
+   * de um ajuste não se perder ao trocar; sem ela, o cartão mostra tudo.
+   */
+  view?: SiteView;
   /**
    * O próximo passo está neste cartão. Falso quando outro cartão logo acima
    * pede a decisão (continuar, aprovar): aqui tudo fica secundário.
@@ -508,7 +511,10 @@ export function ClaudeSiteCard({
   const site = detail.site!;
   const bloqueio = useSpendBlock(detail, busy);
   const [pedido, setPedido] = useState("");
+  /** Ajuste livre: o pedido passa por cima das regras de desenho do motor. Vale só para este pedido. */
+  const [livre, setLivre] = useState(false);
   const anexos = useAdjustAttachments(project.id);
+  const arquivosDoProjeto = useProjectFiles(project.id);
   const [confirming, setConfirming] = useState(false);
   const [working, setWorking] = useState<"adjust" | "validate" | "telas" | "type" | null>(null);
   const [validacao, setValidacao] = useState<{ ok: boolean; texto: string } | null>(null);
@@ -550,8 +556,9 @@ export function ClaudeSiteCard({
     requestNotificationPermission();
     setWorking("adjust");
     try {
-      await adjustClaudeSite(project.id, pedido.trim(), attachmentsPayload(anexos.draft, anexos.items));
+      await adjustClaudeSite(project.id, pedido.trim(), { anexos: attachmentsPayload(anexos.draft, anexos.items), livre });
       setPedido("");
+      setLivre(false);
       anexos.reset();
       await refresh();
       toast.success("Ajuste na fila do Claude", { description: "A aba Claude mostra o andamento." });
@@ -589,47 +596,46 @@ export function ClaudeSiteCard({
     }
   };
 
-  // A crítica ganha a coluna da direita quando há o que fazer à esquerda; sem
-  // ações (o site ainda nas rodadas), ela ocupa a largura toda.
-  const temAcoes = Boolean(github) || ajustavel;
+  const mostra = (qual: SiteView) => !view || view === qual;
+  const minima = minScoreOf(site);
+  const conferir = (
+    <>
+      <span className="hidden text-xs text-muted-foreground @2xl:inline">Conferir sem usar o Claude:</span>
+      <DisabledHint reason={localBloqueado}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={Boolean(localBloqueado) || working !== null}
+          onClick={() => void validar()}
+          title="Roda o build e a validação do motor — os mesmos que fecham uma etapa. Não usa o Claude."
+        >
+          {working === "validate" ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
+          Validar
+        </Button>
+      </DisabledHint>
+      <DisabledHint reason={localBloqueado}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={Boolean(localBloqueado) || working !== null}
+          onClick={() => void fotografar()}
+          title="Fotografa o site no desktop e no celular, como o Claude o vê na revisão. Não usa o Claude."
+        >
+          {working === "telas" ? <Loader2 className="animate-spin" /> : <Camera />}
+          Fotografar telas
+        </Button>
+      </DisabledHint>
+    </>
+  );
 
   return (
-    <section aria-labelledby="claude-site" className="space-y-5">
+    <section aria-labelledby="claude-site" className="@container space-y-5">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h3 id="claude-site" className="text-section">
           Site
         </h3>
-        <Badge variant={site.entregue ? "success" : "outline"}>{site.situacao}</Badge>
+        <Badge variant={site.entregue ? "success" : site.abaixoDaNota ? "warning" : "outline"}>{site.situacao}</Badge>
         <span className="font-mono text-xs text-muted-foreground">{site.slug}</span>
-        {/* Conferir não gasta: fica no cabeçalho, ao alcance, sem competir
-            com a ação principal do site. */}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <span className="text-xs text-muted-foreground">Conferir sem usar o Claude:</span>
-          <DisabledHint reason={localBloqueado}>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={Boolean(localBloqueado) || working !== null}
-              onClick={() => void validar()}
-              title="Roda o build e a validação do motor — os mesmos que fecham uma etapa."
-            >
-              {working === "validate" ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
-              Validar
-            </Button>
-          </DisabledHint>
-          <DisabledHint reason={localBloqueado}>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={Boolean(localBloqueado) || working !== null}
-              onClick={() => void fotografar()}
-              title="Fotografa o site no desktop e no celular, como o Claude o vê na revisão."
-            >
-              {working === "telas" ? <Loader2 className="animate-spin" /> : <Camera />}
-              Fotografar telas
-            </Button>
-          </DisabledHint>
-        </div>
       </header>
 
       {localBloqueado && <Reason>{localBloqueado}</Reason>}
@@ -637,130 +643,326 @@ export function ClaudeSiteCard({
       {/* Onde o site está, do briefing à entrega. */}
       <ClaudePipelineLine site={site} running={detail.project?.queue?.estado === "rodando"} />
 
-      {validacao && (
-        <Alert variant={validacao.ok ? "success" : "destructive"}>
-          {validacao.ok ? <ShieldCheck /> : <TriangleAlert />}
-          <AlertTitle>{validacao.ok ? "Build e validação passaram" : "A validação apontou problemas"}</AlertTitle>
-          <AlertDescription>
-            <pre className="max-h-48 overflow-y-auto font-mono text-xs whitespace-pre-wrap">{validacao.texto}</pre>
-          </AlertDescription>
-        </Alert>
-      )}
-
-      {/* À esquerda o que se faz com o site; à direita o que a última crítica
-          disse dele — o motivo de ainda haver trabalho, ou de ter acabado. */}
-      <div
-        className={cn(
-          "grid items-start gap-x-8 gap-y-6",
-          temAcoes && site.critica && "@4xl:grid-cols-[minmax(0,1fr)_minmax(0,25rem)]",
+      {/* O site como ele está: o envio, o que a última crítica disse e as telas. */}
+      <div className="space-y-6" hidden={!mostra("site")}>
+        {github && (
+          <GitHubRow state={github} push={detail.project?.push ?? null} busy={busy} principal={githubPrincipal} onPush={onPush} />
         )}
-      >
-        {temAcoes && (
-          <div className="min-w-0 space-y-6">
-            {github && (
-              <GitHubRow
-                state={github}
-                push={detail.project?.push ?? null}
-                busy={busy}
-                principal={githubPrincipal}
-                onPush={onPush}
-              />
-            )}
 
-            {ajustavel && (
-              <div className="space-y-2">
-                <Label htmlFor="claude-ajuste" className="text-sm font-semibold">
-                  Pedir um ajuste
-                </Label>
-                <Textarea
-                  id="claude-ajuste"
-                  rows={4}
-                  value={pedido}
-                  disabled={semPermissao || busy}
-                  onChange={(event) => setPedido(event.target.value)}
-                  onPaste={(event) => {
-                    // Uma captura de tela colada vira anexo; texto colado segue normal.
-                    const imagens = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/"));
-                    if (!imagens.length) return;
-                    event.preventDefault();
-                    void anexos.add(imagens);
-                  }}
-                  placeholder="O que deve mudar no site: “troque a foto do topo pela fachada” ou “deixe o texto dos serviços mais curto”."
-                  className="max-h-60 resize-y text-sm leading-relaxed"
-                />
-                <AdjustAttachments attachments={anexos} disabled={semPermissao || busy || working !== null} />
-                {/* Um motor de antes desta opção não diz o tipo do site: a tela não oferece o que ele não sabe mudar. */}
-                {site.multiplasPaginas !== undefined && (
-                  <div className="flex items-start gap-3 rounded-lg bg-muted/40 px-3 py-2.5">
-                    <DisabledHint reason={localBloqueado}>
-                      <Switch
-                        id="claude-varias-paginas"
-                        className="mt-0.5"
-                        checked={site.multiplasPaginas}
-                        disabled={Boolean(localBloqueado) || working !== null}
-                        onCheckedChange={(valor) => void mudarTipo(valor)}
-                      />
-                    </DisabledHint>
-                    <div className="min-w-0 flex-1">
-                      <Label htmlFor="claude-varias-paginas" className="text-sm">
-                        Várias páginas
-                      </Label>
-                      <p className="text-xs text-muted-foreground">
-                        {site.multiplasPaginas
-                          ? site.paginas?.length
-                            ? `O site tem a página inicial e mais ${pluralize(site.paginas.length, "página")} (${site.paginas.join(", ")}). Um ajuste pode criar, tirar ou dividir páginas.`
-                            : "O site ainda tem só a página inicial. Peça as páginas novas em um ajuste: ele já pode criá-las."
-                          : "Site de página única: um ajuste que peça páginas novas é recusado. Ligue para o próximo ajuste poder criá-las; ligar não gasta nem muda o site."}
-                      </p>
-                    </div>
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                  <div className="mr-auto min-w-0 flex-1 basis-64 space-y-0.5 text-xs text-muted-foreground">
-                    {/* O que já está escrito no topo do cartão não se repete aqui. */}
-                    {bloqueio && bloqueio !== localBloqueado && <Reason>{bloqueio}</Reason>}
-                    {opcoes.data && (
-                      <p>
-                        O ajuste roda com {choicesSentence(opcoes.data.options, opcoes.data.defaults)}. Para trocar, grave
-                        outros em “Opções do site”, no briefing abaixo.
-                      </p>
-                    )}
-                  </div>
-                  <DisabledHint reason={bloqueio}>
-                    <Button
-                      variant={ajustePrincipal ? "default" : "outline"}
-                      size="sm"
-                      disabled={Boolean(bloqueio) || !pedido.trim() || working !== null || anexos.uploading}
-                      onClick={() => setConfirming(true)}
-                    >
-                      {working === "adjust" ? <Loader2 className="animate-spin" /> : <PencilLine />}
-                      Pedir ajuste
-                    </Button>
-                  </DisabledHint>
+        {site.critica && <ClaudeCritiqueCard critica={site.critica} minima={minima} evolucao={site.evolucao} />}
+
+        {validacao && (
+          <Alert variant={validacao.ok ? "success" : "destructive"}>
+            {validacao.ok ? <ShieldCheck /> : <TriangleAlert />}
+            <AlertTitle>{validacao.ok ? "Build e validação passaram" : "A validação apontou problemas"}</AlertTitle>
+            <AlertDescription>
+              <pre className="max-h-48 overflow-y-auto font-mono text-xs whitespace-pre-wrap">{validacao.texto}</pre>
+            </AlertDescription>
+          </Alert>
+        )}
+
+        <ClaudeGallery project={project} arquivos={site.telas} versoes={site.telasVersoes} versao={versao} actions={conferir} />
+      </div>
+
+      {/* O que se pede ao site depois de pronto, e o que já foi pedido. */}
+      <div className="space-y-6" hidden={!mostra("ajustes")}>
+        {ajustavel ? (
+          <div className="space-y-2">
+            <Label htmlFor="claude-ajuste" className="text-sm font-semibold">
+              Pedir um ajuste
+            </Label>
+            <Textarea
+              id="claude-ajuste"
+              rows={4}
+              value={pedido}
+              disabled={semPermissao || busy}
+              onChange={(event) => setPedido(event.target.value)}
+              onPaste={(event) => {
+                // Uma captura de tela (ou arquivo) colada vira anexo; texto colado segue normal.
+                const arquivos = [...event.clipboardData.files];
+                if (!arquivos.length) return;
+                event.preventDefault();
+                void anexos.add(arquivos);
+              }}
+              placeholder="O que deve mudar no site: “troque a foto do topo pela fachada” ou “deixe o texto dos serviços mais curto”."
+              className="max-h-60 resize-y text-sm leading-relaxed"
+            />
+            <AdjustAttachments attachments={anexos} disabled={semPermissao || busy || working !== null} />
+            <ProjectFilesForAdjustments files={arquivosDoProjeto} disabled={semPermissao || busy} />
+            {/* Um motor de antes desta opção não diz o tipo do site: a tela não oferece o que ele não sabe mudar. */}
+            {site.multiplasPaginas !== undefined && (
+              <div className="flex items-start gap-3 rounded-lg bg-muted/40 px-3 py-2.5">
+                <DisabledHint reason={localBloqueado}>
+                  <Switch
+                    id="claude-varias-paginas"
+                    className="mt-0.5"
+                    checked={site.multiplasPaginas}
+                    disabled={Boolean(localBloqueado) || working !== null}
+                    onCheckedChange={(valor) => void mudarTipo(valor)}
+                  />
+                </DisabledHint>
+                <div className="min-w-0 flex-1">
+                  <Label htmlFor="claude-varias-paginas" className="text-sm">
+                    Várias páginas
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    {site.multiplasPaginas
+                      ? site.paginas?.length
+                        ? `O site tem a página inicial e mais ${pluralize(site.paginas.length, "página")} (${site.paginas.join(", ")}). Um ajuste pode criar, tirar ou dividir páginas.`
+                        : "O site ainda tem só a página inicial. Peça as páginas novas em um ajuste: ele já pode criá-las."
+                      : "Site de página única: um ajuste que peça páginas novas é recusado. Ligue para o próximo ajuste poder criá-las; ligar não gasta nem muda o site."}
+                  </p>
                 </div>
               </div>
             )}
+            <div className={cn("flex items-start gap-3 rounded-lg px-3 py-2.5", livre ? "bg-warning-soft" : "bg-muted/40")}>
+              <Switch
+                id="claude-ajuste-livre"
+                className="mt-0.5"
+                checked={livre}
+                disabled={semPermissao || busy || working !== null}
+                onCheckedChange={setLivre}
+              />
+              <div className="min-w-0 flex-1">
+                <Label htmlFor="claude-ajuste-livre" className="text-sm">
+                  Ajuste livre
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  {livre
+                    ? "O pedido passa por cima das regras de desenho do motor: troca cores e fontes, usa letreiro, contador e o estilo que você pedir. Continuam valendo só as travas técnicas: build, celular, logotipo, contato e assinatura Joinvix."
+                    : "Ligue quando o motor recusar parte do pedido por regra de estilo (cor, fonte, movimento, texto). Vale só para este pedido."}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <div className="mr-auto min-w-0 flex-1 basis-64 space-y-0.5 text-xs text-muted-foreground">
+                {/* O que já está escrito no topo do cartão não se repete aqui. */}
+                {bloqueio && bloqueio !== localBloqueado && <Reason>{bloqueio}</Reason>}
+                {opcoes.data && (
+                  <p>
+                    O ajuste roda com {choicesSentence(opcoes.data.options, opcoes.data.defaults)}. Para trocar, grave
+                    outros em “Opções do site”, na vista Briefing.
+                  </p>
+                )}
+              </div>
+              <DisabledHint reason={bloqueio}>
+                <Button
+                  variant={ajustePrincipal ? "default" : "outline"}
+                  size="sm"
+                  disabled={Boolean(bloqueio) || !pedido.trim() || working !== null || anexos.uploading || arquivosDoProjeto.progress !== null}
+                  onClick={() => setConfirming(true)}
+                >
+                  {working === "adjust" ? <Loader2 className="animate-spin" /> : <PencilLine />}
+                  Pedir ajuste
+                </Button>
+              </DisabledHint>
+            </div>
           </div>
+        ) : (
+          view === "ajustes" && (
+            <p className="rounded-lg border px-3 py-2.5 text-sm text-muted-foreground">
+              {site.abaixoDaNota
+                ? `O ajuste vem depois da entrega. Este site parou abaixo da nota ${minima}: decida acima se ele recebe mais rodadas ou se é entregue como está.`
+                : site.aguardandoAprovacao
+                  ? "O ajuste vem depois da entrega. Antes, a direção criativa espera a sua aprovação."
+                  : "O ajuste vem depois da entrega: o site ainda está sendo criado. Enquanto isso, as rodadas de crítica e refino corrigem o que encontram."}
+            </p>
+          )
         )}
 
-        {site.critica && <ClaudeCritiqueCard critica={site.critica} />}
+        <AdjustmentsDone etapas={site.etapas} />
       </div>
 
-      <Gallery project={project} arquivos={site.telas} versao={versao} />
-
-      {site.etapas.length > 0 && <StagesHistory etapas={site.etapas} />}
+      {!view && site.etapas.length > 0 && <ClaudeStagesHistory etapas={site.etapas} />}
 
       <ConfirmClaudeDialog
         open={confirming}
         onOpenChange={setConfirming}
-        title="Pedir o ajuste ao Claude?"
+        title={livre ? "Pedir o ajuste livre ao Claude?" : "Pedir o ajuste ao Claude?"}
         confirmLabel="Ajustar e usar a assinatura"
         onConfirm={() => void ajustar()}
       >
+        {livre && "Ajuste livre: o pedido vale acima das regras de desenho do motor. "}
         O Claude retoma a sessão do site e aplica o que foi pedido
-        {anexos.items.length > 0 && `, olhando ${pluralize(anexos.items.length, "imagem anexada", "imagens anexadas")}`}. O
-        resultado só vale depois de validado.
+        {anexos.items.length > 0 && `, olhando ${pluralize(anexos.items.length, "arquivo anexado", "arquivos anexados")}`}.
+        {projectFilesSentence(arquivosDoProjeto.query.data?.files)} O resultado só vale depois de validado.
       </ConfirmClaudeDialog>
+    </section>
+  );
+}
+
+/**
+ * Os ajustes que este site já recebeu, do mais recente ao mais antigo: o que
+ * foi pedido, quando e como terminou. É a memória de quem vai pedir o próximo.
+ */
+function AdjustmentsDone({ etapas }: { etapas: ClaudeSite["etapas"] }) {
+  const ajustes = etapas.filter((etapa) => etapa.etapa === "ajuste").reverse();
+  if (ajustes.length === 0) return null;
+  return (
+    <div className="space-y-2">
+      <h4 className="text-sm font-semibold">
+        Ajustes feitos
+        <span className="ml-1.5 text-xs font-normal text-muted-foreground">{ajustes.length}</span>
+      </h4>
+      <ul className="divide-y rounded-lg border text-sm">
+        {ajustes.map((ajuste) => (
+          <li key={ajuste.n} className="flex flex-wrap items-start gap-x-3 gap-y-1 px-3 py-2">
+            <p className="min-w-0 flex-1 basis-64 leading-relaxed whitespace-pre-wrap">{ajuste.pedido ?? "Ajuste sem o texto do pedido."}</p>
+            <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+              {ajuste.livre && <Badge variant="warning">Livre</Badge>}
+              <Badge variant={stageVariant[ajuste.status]}>{stageStatus[ajuste.status]}</Badge>
+              <span className="tabular-nums">{formatDateTime(ajuste.inicio)}</span>
+            </span>
+            {ajuste.motivoFalha && <p className="basis-full text-xs text-muted-foreground">{ajuste.motivoFalha}</p>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * O site que parou abaixo da nota, no limite de rodadas
+ * ------------------------------------------------------------------ */
+
+/**
+ * As rodadas chegaram ao limite e a última crítica não deu a nota mínima em
+ * todos os critérios. O site não é entregue sozinho: quem decide é uma pessoa,
+ * com as notas à vista. Mais rodadas consome a assinatura; entregar como está,
+ * não, e fica registrado com que notas o site saiu.
+ */
+export function ClaudeBelowScoreCard({ project, detail, busy }: Props) {
+  const refresh = useClaudeRefresh();
+  const { can } = usePermissions();
+  const site = detail.site!;
+  const bloqueio = useSpendBlock(detail, busy);
+  const [rodadas, setRodadas] = useState(1);
+  const [confirming, setConfirming] = useState<"mais" | "aceitar" | null>(null);
+  const [working, setWorking] = useState<"mais" | "aceitar" | null>(null);
+  const minima = minScoreOf(site);
+  const notas = site.critica ? critiqueScores(site.critica.notas, minima) : [];
+  const abaixo = notas.filter((nota) => !nota.passing);
+  const tendencia = scoreTrend(scoreRounds(site.evolucao, minima));
+  const aceitarBloqueado = !can("gerar") ? claudeBlock.semPermissao : busy ? claudeBlock.naFila : null;
+
+  const maisRodadas = async () => {
+    requestNotificationPermission();
+    setWorking("mais");
+    try {
+      await requestClaudeMoreRounds(project.id, rodadas);
+      await refresh();
+      toast.success("Refino na fila do Claude", { description: "Depois dele, outra crítica dá as notas de novo." });
+    } catch (err) {
+      toast.error("Não foi possível pedir mais rodadas", { description: errorMessage(err) });
+    } finally {
+      setWorking(null);
+    }
+  };
+
+  const aceitar = async () => {
+    setWorking("aceitar");
+    try {
+      await acceptClaudeSite(project.id);
+      await refresh();
+      toast.success("Site entregue como está", { description: "Ele já pode receber ajustes e ir ao GitHub." });
+    } catch (err) {
+      toast.error("Não foi possível entregar o site", { description: errorMessage(err) });
+    } finally {
+      setWorking(null);
+    }
+  };
+
+  return (
+    <section aria-label="Site abaixo da nota" className="space-y-3">
+      <Alert variant="warning">
+        <PauseCircle />
+        <AlertTitle>
+          O site parou abaixo da nota {minima}, depois de {pluralize(site.pipeline.rodadas, "rodada")}
+        </AlertTitle>
+        <AlertDescription>
+          {abaixo.length > 0 ? (
+            <>
+              {abaixo.length > 1 ? "Faltam" : "Falta"}:{" "}
+              {abaixo.map((nota, indice) => (
+                <span key={nota.key}>
+                  {indice > 0 && (indice === abaixo.length - 1 ? " e " : ", ")}
+                  {nota.label.toLowerCase()} <span className="font-medium tabular-nums">({nota.score})</span>
+                </span>
+              ))}
+              .{" "}
+            </>
+          ) : null}
+          {tendencia ? `${tendencia} ` : null}
+          Ele não foi entregue: escolha se o Claude trabalha mais nele ou se ele sai como está.
+        </AlertDescription>
+      </Alert>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {bloqueio && <Reason className="mr-auto">{bloqueio}</Reason>}
+        <DisabledHint reason={aceitarBloqueado}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={Boolean(aceitarBloqueado) || working !== null}
+            onClick={() => setConfirming("aceitar")}
+          >
+            {working === "aceitar" ? <Loader2 className="animate-spin" /> : <CheckCheck />}
+            Entregar como está
+          </Button>
+        </DisabledHint>
+        <div className="flex items-center gap-1.5">
+          <Label htmlFor="claude-mais-rodadas" className="text-xs text-muted-foreground">
+            Rodadas a mais
+          </Label>
+          <select
+            id="claude-mais-rodadas"
+            value={rodadas}
+            disabled={Boolean(bloqueio) || working !== null}
+            onChange={(event) => setRodadas(Number(event.target.value))}
+            className="h-8 rounded-md border bg-card px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-11"
+          >
+            {[1, 2, 3].map((numero) => (
+              <option key={numero} value={numero}>
+                {numero}
+              </option>
+            ))}
+          </select>
+        </div>
+        <DisabledHint reason={bloqueio}>
+          <Button size="sm" disabled={Boolean(bloqueio) || working !== null} onClick={() => setConfirming("mais")}>
+            {working === "mais" ? <Loader2 className="animate-spin" /> : <Play />}
+            Rodar mais {pluralize(rodadas, "rodada")}
+          </Button>
+        </DisabledHint>
+      </div>
+
+      <ConfirmClaudeDialog
+        open={confirming === "mais"}
+        onOpenChange={(open) => !open && setConfirming(null)}
+        title={`Rodar mais ${pluralize(rodadas, "rodada")} de crítica e refino?`}
+        confirmLabel="Rodar e usar a assinatura"
+        onConfirm={() => void maisRodadas()}
+      >
+        O Claude retoma a conversa que escreveu o site e corrige o que a última crítica apontou; depois, uma conversa
+        nova dá as notas de novo. O site é entregue assim que todas chegarem a {minima}. Se o novo limite chegar antes,
+        ele para aqui outra vez.
+      </ConfirmClaudeDialog>
+
+      <AlertDialog open={confirming === "aceitar"} onOpenChange={(open) => !open && setConfirming(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Entregar o site como está?</AlertDialogTitle>
+            <AlertDialogDescription>
+              O site passa a valer como entregue, {abaixo.length > 0 ? `com ${pluralize(abaixo.length, "critério")} abaixo de ${minima}` : `sem a nota ${minima} confirmada`}:
+              entra na lista de sites do projeto, pode receber ajustes e segue para o GitHub. Fica registrado que a
+              entrega foi uma decisão sua, e com que notas. Isto não usa o Claude.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void aceitar()}>Entregar como está</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }
@@ -770,7 +972,7 @@ export function ClaudeSiteCard({
  * recolhida. Abre sozinha quando a etapa mais recente falhou — o motivo da
  * falha vem escrito inteiro, e não só no `title`.
  */
-function StagesHistory({ etapas }: { etapas: ClaudeSite["etapas"] }) {
+export function ClaudeStagesHistory({ etapas }: { etapas: ClaudeSite["etapas"] }) {
   const falhas = etapas.filter((etapa) => etapa.status === "falhou").length;
   const ultimaFalhou = etapas.at(-1)?.status === "falhou";
   return (
@@ -912,94 +1114,6 @@ function GitHubRow({
           <AlertDescription>{push.message}</AlertDescription>
         </Alert>
       )}
-    </div>
-  );
-}
-
-/** As telas do site: miniaturas que abrem em tamanho real. */
-function Gallery({
-  project,
-  arquivos,
-  versao,
-}: {
-  project: Project;
-  arquivos: ClaudeSite["telas"];
-  versao: number;
-}) {
-  const [aberta, setAberta] = useState<number | null>(null);
-  const title = "Telas";
-  const url = (arquivo: string) => claudeImageUrl(project.id, "telas", arquivo, versao || undefined);
-  const nome = (arquivo: string) => arquivo.replace(/\.png$/i, "").replace(/[-_]+/g, " ");
-
-  return (
-    <div className="space-y-2.5">
-      <h4 className="text-sm font-semibold">
-        {title}
-        {arquivos.length > 0 && <span className="ml-1.5 text-xs font-normal text-muted-foreground">{arquivos.length}</span>}
-      </h4>
-      {arquivos.length === 0 ? (
-        <EmptyNotice icon={<Camera />} title="Nenhuma tela fotografada ainda." className="rounded-lg border py-6" />
-      ) : (
-        <ul className="grid grid-cols-2 gap-3 @2xl:grid-cols-4">
-          {arquivos.map((arquivo, indice) => (
-            <li key={arquivo}>
-              <button
-                type="button"
-                onClick={() => setAberta(indice)}
-                className="group block w-full overflow-hidden rounded-lg border bg-card text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-                aria-label={`Abrir ${nome(arquivo)} em tamanho real`}
-              >
-                <img
-                  src={url(arquivo)}
-                  alt=""
-                  loading="lazy"
-                  className="aspect-4/3 w-full bg-muted/40 object-cover object-top transition group-hover:opacity-90"
-                />
-                <span className="block truncate px-2 py-1 text-2xs text-muted-foreground">{nome(arquivo)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <Dialog open={aberta !== null} onOpenChange={(open) => !open && setAberta(null)}>
-        <DialogContent layout="sectioned" className="h-dialog-tall sm:max-w-7xl">
-          {aberta !== null && arquivos[aberta] && (
-            <>
-              <DialogHeader>
-                <DialogTitle className="first-letter:uppercase">{nome(arquivos[aberta])}</DialogTitle>
-                <DialogDescription>
-                  {title} · {aberta + 1} de {arquivos.length}
-                </DialogDescription>
-              </DialogHeader>
-              <DialogBody className="bg-muted/30 p-4">
-                <img
-                  src={url(arquivos[aberta])}
-                  alt={`${title}: ${nome(arquivos[aberta])}`}
-                  className="mx-auto h-auto max-w-full rounded-md border shadow-sm"
-                />
-              </DialogBody>
-              {arquivos.length > 1 && (
-                <DialogFooter className="sm:justify-between">
-                  <Button variant="outline" size="sm" disabled={aberta === 0} onClick={() => setAberta(aberta - 1)}>
-                    <ChevronLeft />
-                    Anterior
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={aberta === arquivos.length - 1}
-                    onClick={() => setAberta(aberta + 1)}
-                  >
-                    Próxima
-                    <ChevronRight />
-                  </Button>
-                </DialogFooter>
-              )}
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

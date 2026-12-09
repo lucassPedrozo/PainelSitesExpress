@@ -29,9 +29,16 @@ export const BRIEFING_GROUPS: BriefingGroup[] = [
     title: "Empresa",
     fields: [
       { path: "empresa.nome", label: "Nome", required: true },
+      // Os dados formais vão ao rodapé do site: são a prova que o visitante confere primeiro.
+      { path: "empresa.razao_social", label: "Razão social" },
+      { path: "empresa.cnpj", label: "CNPJ", placeholder: "00.000.000/0001-00" },
       { path: "empresa.ramo", label: "Ramo", required: true, placeholder: "O que a empresa faz" },
       { path: "empresa.cidade", label: "Cidade", placeholder: "Bairro, cidade, UF" },
+      // O visitante de um negócio local quer saber, na primeira tela, se é atendido.
+      { path: "empresa.area_atendida", label: "Área atendida", placeholder: "Bairros, cidades ou região" },
       { path: "empresa.fundacao", label: "Fundação", placeholder: "Ano" },
+      // Citado aqui, o site atual é fotografado na direção criativa; para trazer o conteúdo dele, use a extração.
+      { path: "empresa.site", label: "Site atual", placeholder: "https://, se o cliente já tem um site" },
       { path: "empresa.descricao", label: "Descrição", multiline: true, placeholder: "Duas frases sobre o negócio" },
     ],
   },
@@ -42,7 +49,8 @@ export const BRIEFING_GROUPS: BriefingGroup[] = [
       { path: "contato.telefone", label: "Telefone" },
       { path: "contato.email", label: "E-mail" },
       { path: "contato.endereco", label: "Endereço", placeholder: "Rua, número, bairro, cidade, UF" },
-      { path: "contato.horario", label: "Horário" },
+      { path: "contato.horario", label: "Horário", placeholder: "Dias e horas de atendimento" },
+      { path: "contato.pagamento", label: "Pagamento", placeholder: "Pix, cartão, dinheiro" },
       { path: "contato.instagram", label: "Instagram", placeholder: "@perfil" },
     ],
   },
@@ -51,6 +59,12 @@ export const BRIEFING_GROUPS: BriefingGroup[] = [
     fields: [
       { path: "objetivo", label: "Objetivo", placeholder: "O que o visitante deve fazer no site" },
       { path: "publico", label: "Público", placeholder: "Quem é o cliente do negócio" },
+      {
+        path: "como_funciona",
+        label: "Como funciona",
+        multiline: true,
+        placeholder: "Como o cliente pede, contrata e recebe: pedido mínimo, prazo, entrega",
+      },
       { path: "sobre", label: "Sobre", multiline: true, placeholder: "A história do negócio, com datas e nomes" },
       { path: "tom_desejado", label: "Tom", placeholder: "Como o site deve falar" },
       // O que a direção de arte lê para o site ter a cara deste negócio, e não a de um modelo.
@@ -121,6 +135,15 @@ export function withDifferentials(briefing: ClaudeBriefing, texto: string): Clau
   const copia = { ...briefing };
   if (lista.length) copia.diferenciais = lista;
   else delete copia.diferenciais;
+  return copia;
+}
+
+/** O briefing com a lista de provas trocada (um fato conferível por linha); lista vazia tira a chave. */
+export function withProofs(briefing: ClaudeBriefing, texto: string): ClaudeBriefing {
+  const lista = linesToList(texto);
+  const copia = { ...briefing };
+  if (lista.length) copia.provas = lista;
+  else delete copia.provas;
   return copia;
 }
 

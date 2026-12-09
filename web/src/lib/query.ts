@@ -24,11 +24,18 @@ export const queryKeys = {
   archive: (fileId: string) => ["archive", fileId],
   brief: (projectId: string) => ["brief", projectId],
   siteSources: (projectId: string) => ["site-sources", projectId],
+  siteCopy: (projectId: string) => ["site-copy", projectId],
+  siteExtraction: (projectId: string) => ["site-extraction", projectId],
   buildPackage: (projectId: string) => ["build-package", projectId],
   claudeStatus: ["claude", "status"],
   claudeProject: (projectId: string) => ["claude", "project", projectId],
   claudeMaterial: (projectId: string) => ["claude", "material", projectId],
+  claudeUsage: (projectId: string) => ["claude", "usage", projectId],
+  /** O gasto de todos os projetos no mês: sob "claude", relido a cada passo de uma execução. */
+  claudeUsageSince: (desde: string) => ["claude", "usage-since", desde],
   claudeOptions: (projectId: string) => ["claude", "options", projectId],
+  /** Os arquivos do projeto para os ajustes: sob "claude", relidos depois de cada pedido (os novos deixam de ser). */
+  claudeProjectFiles: (projectId: string) => ["claude", "project-files", projectId],
   claudePushPlan: (projectId: string) => ["claude", "push-plan", projectId],
   claudeAdoptPlan: (projectId: string) => ["claude", "adopt-plan", projectId],
   // Sob o prefixo "claude": as telas do motor o invalidam a cada passo de uma execução.
@@ -41,6 +48,8 @@ export const queryKeys = {
   shortlinkStatus: ["shortlinks", "status"],
   deployStatus: ["deploy", "status"],
   deploySettings: ["deploy", "settings"],
+  // Fora do prefixo "deploy": salvar a publicação não muda o DNS do cliente.
+  domainDns: (domain: string) => ["dns", domain],
   settings: ["settings"],
   // Fora do prefixo "claude": as telas do motor invalidam esse prefixo a cada
   // passo de uma execução, e conferir o motor roda `claude --version`.
@@ -60,6 +69,8 @@ export const queryKeys = {
     workflow,
   ],
   publications: ["deploy", "publications"],
+  /** A tela Execuções: o que roda agora e o histórico, com quantas terminadas. */
+  executions: (limit: number) => ["executions", limit],
 } as const;
 
 /**

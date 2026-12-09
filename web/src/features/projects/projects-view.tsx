@@ -42,17 +42,21 @@ import { ChangeProjectDialog } from "./change-project-dialog";
 import { publishToApprovalArea, sendToClient, verifyClientLink } from "./client-delivery";
 import { LinkSiteDialog } from "./link-site-dialog";
 import { ListFilters } from "./list-filters";
-import { NewProjectDialog } from "./new-project-dialog";
+import { NewProjectDialog, type ProjectFollowUp } from "./new-project-dialog";
 import type { ProjectActionHandlers } from "./project-actions";
 import { latestGeneration } from "./project-status";
 import { lastActivityOf } from "./last-activity";
 import { collectedAtOf, countTags } from "./project-filters";
 import { ProjectTable, ProjectTableEmpty, ProjectTableSkeleton } from "./project-table";
 import { PushSiteDialog } from "./push-site-dialog";
+import type { SiteCopyDraft } from "./site-copy";
+import { SiteCopyDialog } from "./site-copy-dialog";
+import { SiteExtractionDialog } from "./site-extraction-dialog";
 import { EditProjectDialog } from "./edit-project-dialog";
 import { ETAPAS, workGroupOf } from "./stage";
 import type { ProjectList } from "./use-project-list";
 import { MonthIntakeChart } from "./month-intake-chart";
+import { MonthSpendChart } from "./month-spend-chart";
 
 /**
  * Sob demanda, como a aba Deploy: traz o cliente do GitHub e o formulário de
@@ -104,12 +108,23 @@ export function ProjectsView({ tags, list, onOpenDeployTab }: ProjectsViewProps)
   const { can } = usePermissions();
 
   const [selected, setSelected] = useState<Project | null>(null);
+  // Quem abre um diálogo por cima do projeto precisa saber, sem refazer os
+  // handlers a cada clique, se o projeto estava aberto: é para lá que se volta.
+  const selectedRef = useRef<Project | null>(null);
+  useEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
   /** O projeto foi aberto por "Criar link": o campo de colar já vem em foco. */
   const [focusShare, setFocusShare] = useState(false);
   /** O que o diálogo do projeto mostra primeiro. */
   const [projectTab, setProjectTab] = useState<ProjectTab>("summary");
   /** O projeto na tela de geração, e o motor que já vem escolhido (ou o padrão). */
-  const [generating, setGenerating] = useState<{ project: Project; engine: GenerationEngine | null } | null>(null);
+  const [generating, setGenerating] = useState<{
+    project: Project;
+    engine: GenerationEngine | null;
+    /** Aberto de dentro do projeto: fechado sem pedir nada, volta para ele. */
+    fromProject?: boolean;
+  } | null>(null);
   const [editing, setEditing] = useState<Project | null>(null);
   const [linking, setLinking] = useState<Project | null>(null);
   const [changing, setChanging] = useState<Project | null>(null);
@@ -117,21 +132,30 @@ export function ProjectsView({ tags, list, onOpenDeployTab }: ProjectsViewProps)
   const [managingTags, setManagingTags] = useState(false);
   /** Projeto criado no painel cujo site vai ao GitHub. */
   const [pushing, setPushing] = useState<Project | null>(null);
+  const [copying, setCopying] = useState<Project | null>(null);
+  const [copyDraft, setCopyDraft] = useState<SiteCopyDraft | null>(null);
+  /** Projeto que recebe o conteúdo de outro site, e o endereço que veio do "Novo projeto". */
+  const [extracting, setExtracting] = useState<Project | null>(null);
+  const [extractUrl, setExtractUrl] = useState<string | null>(null);
   /** Projeto cujo site, gerado pelo Claude, vai ao GitHub. */
-  const [pushingClaude, setPushingClaude] = useState<Project | null>(null);
+  const [pushingClaude, setPushingClaude] = useState<{ project: Project; fromProject: boolean } | null>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
   /** Envio em lote: a fila de um grupo inteiro, ou da seleção. */
   const [quick, setQuick] = useState<Project[] | null>(null);
   const [replying, setReplying] = useState<Project | null>(null);
   const [publishing, setPublishing] = useState<Project | null>(null);
   const [checkingLinks, setCheckingLinks] = useState(false);
-  const { patchGeneration, load } = list;
+  const { patchGeneration, load, markOpened } = list;
 
-  const open = useCallback((project: Project, tab: ProjectTab, focus = false) => {
-    setFocusShare(focus);
-    setProjectTab(tab);
-    setSelected(project);
-  }, []);
+  const open = useCallback(
+    (project: Project, tab: ProjectTab, focus = false) => {
+      setFocusShare(focus);
+      setProjectTab(tab);
+      setSelected(project);
+      markOpened(project);
+    },
+    [markOpened],
+  );
   const openProject = useCallback((project: Project) => open(project, "summary"), [open]);
   const openForShareLink = useCallback((project: Project) => open(project, "summary", true), [open]);
   const openTimeline = useCallback((project: Project) => open(project, "timeline"), [open]);
@@ -175,7 +199,7 @@ export function ProjectsView({ tags, list, onOpenDeployTab }: ProjectsViewProps)
   );
 
   // A área de aprovação só existe com as credenciais no .env; sem elas o
-  // item do menu nem aparece.
+  // item do menu fica cinza.
   const approvalArea = useQuery({
     queryKey: ["dev-area-status"],
     queryFn: fetchDevAreaStatus,
@@ -200,7 +224,7 @@ export function ProjectsView({ tags, list, onOpenDeployTab }: ProjectsViewProps)
   /** A mesma tela, já no motor Claude — o primeiro passo dele é o briefing. */
   const startClaudeGeneration = useCallback((project: Project) => {
     setSelected(null);
-    setGenerating({ project, engine: "claude" });
+    setGenerating({ project, engine: "claude", fromProject: true });
   }, []);
 
   /** Vários projetos vão para o envio em lote; um só abre a tela de conferência. */
@@ -220,7 +244,7 @@ export function ProjectsView({ tags, list, onOpenDeployTab }: ProjectsViewProps)
 
   /** Recém-criado: relê a lista e abre o que a pessoa veio fazer com ele. */
   const afterCreate = useCallback(
-    async (projectId: string, kind: "site" | "files") => {
+    async (projectId: string, kind: "site" | "files", followUp: ProjectFollowUp | null) => {
       setCreating(false);
       await load();
       const agora = new Date().toISOString();
@@ -246,10 +270,18 @@ export function ProjectsView({ tags, list, onOpenDeployTab }: ProjectsViewProps)
         publication: null,
         domain: null,
         domainCollections: 0,
+        duplicate: false,
+        isNew: false,
       };
       // Os diálogos procuram o projeto na lista pelo id: o esqueleto só vale
       // se a releitura ainda não o trouxe.
-      if (kind === "site") setPushing(fresh);
+      if (followUp && "copy" in followUp) {
+        setCopyDraft(followUp.copy);
+        setCopying(fresh);
+      } else if (followUp && "extractUrl" in followUp) {
+        setExtractUrl(followUp.extractUrl);
+        setExtracting(fresh);
+      } else if (kind === "site") setPushing(fresh);
       else openFiles(fresh);
     },
     [load, openFiles],
@@ -346,6 +378,16 @@ export function ProjectsView({ tags, list, onOpenDeployTab }: ProjectsViewProps)
         setSelected(null);
         setPushing(project);
       },
+      onOpenCopy: (project: Project) => {
+        setSelected(null);
+        setCopyDraft(null);
+        setCopying(project);
+      },
+      onOpenExtraction: (project: Project) => {
+        setSelected(null);
+        setExtractUrl(null);
+        setExtracting(project);
+      },
       onOpenFiles: openFiles,
       onDeleteProject: (project: Project) => {
         setSelected(null);
@@ -354,8 +396,10 @@ export function ProjectsView({ tags, list, onOpenDeployTab }: ProjectsViewProps)
       onOpenClaude: openClaude,
       onGenerateWithClaude: startClaudeGeneration,
       onPushClaudeSite: (project: Project) => {
+        // O envio abre por cima e devolve a pessoa à aba Claude ao fechar: o
+        // andamento do envio aparece lá.
+        setPushingClaude({ project, fromProject: selectedRef.current?.id === project.id });
         setSelected(null);
-        setPushingClaude(project);
       },
     }),
     [
@@ -478,52 +522,73 @@ export function ProjectsView({ tags, list, onOpenDeployTab }: ProjectsViewProps)
         {!can("organizar") && <Reason>{noPermission.organizar} Criar projeto e mexer em tags ficam desligados.</Reason>}
       </PageHeader>
 
-      <MonthIntakeChart
-        projects={projects}
-        finishedTagId={tags.finishedTagId}
-        reference={agora}
-        loading={loading}
-        unavailable={Boolean(error) && projects.length === 0}
-      />
+      {/* Os dois gráficos do mês, nos mesmos eixos: lado a lado com espaço, um sobre o outro sem. */}
+      <div className="grid gap-5 xl:grid-cols-2">
+        <MonthIntakeChart
+          projects={projects}
+          finishedTagId={tags.finishedTagId}
+          reference={agora}
+          loading={loading}
+          unavailable={Boolean(error) && projects.length === 0}
+        />
+        <MonthSpendChart reference={agora} />
+      </div>
 
+      {/* Com a atividade ao lado (`lateral:`), a lista e a atividade tomam a
+          altura que sobra da janela e rolam por dentro. */}
       <PageColumns
+        fill
         asideLabel="Ao lado da lista"
         aside={
           // Sem a lista, "nada aconteceu" seria falso: a falha já está escrita ao lado.
-          !(error && projects.length === 0) && <ActivityFeed projects={naoOcultos} loading={loading} onOpen={openTimeline} />
+          !(error && projects.length === 0) && (
+            <ActivityFeed projects={naoOcultos} loading={loading} onOpen={openTimeline} className="lateral:min-h-0 lateral:flex-1" />
+          )
         }
       >
-        {/* `overflow-clip` recorta os cantos sem virar área de rolagem: a faixa
-            de data consegue ficar presa no topo da página. Com o nome da faixa
-            na margem (`margem:`), o cartão deixa ele passar da borda — nada
-            encosta nos cantos ali: o topo são os filtros e o fim, o rodapé. */}
-        <Card className="min-w-0 gap-0 overflow-clip py-0 margem:overflow-visible">
+        {/* `overflow-clip` recorta os cantos sem virar área de rolagem: abaixo de
+            1440px a faixa de data fica presa no topo da página. Dali para cima
+            quem rola é o miolo do cartão, entre os filtros e o rodapé. */}
+        <Card className="min-w-0 gap-0 overflow-clip py-0 lateral:min-h-0 lateral:flex-1">
           <ListFilters list={list} tags={tags} onManageTags={() => setManagingTags(true)} />
-          {error ? (
-            <ErrorNotice
-              title="Não foi possível carregar os projetos"
-              error={error}
-              onRetry={() => void list.load(true)}
-              className="py-14"
-            />
-          ) : loading ? (
-            <ProjectTableSkeleton />
-          ) : visible.length === 0 ? (
-            vazio()
-          ) : (
-            <ProjectTable
-              projects={visible}
+          <div className="lateral:min-h-0 lateral:flex-1 lateral:overflow-y-auto">
+            {error ? (
+              <ErrorNotice
+                title="Não foi possível carregar os projetos"
+                error={error}
+                onRetry={() => void list.load(true)}
+                className="py-14"
+              />
+            ) : loading ? (
+              <ProjectTableSkeleton />
+            ) : visible.length === 0 ? (
+              vazio()
+            ) : (
+              <ProjectTable
+                projects={visible}
+                tags={tags}
+                tagUsage={tagUsage}
+                onOpen={openProject}
+                onTagsChange={list.applyTags}
+                selectedIds={list.selectedIds}
+                onToggleSelect={list.toggleSelected}
+                actions={actions}
+                groupDate={groupDate}
+                reference={agora}
+              />
+            )}
+            {/* A barra de seleção fica presa embaixo de quem rola — a página, ou
+                o miolo do cartão —, e a folga evita que ela cubra a última linha. */}
+            {list.selectedIds.size > 0 && <div aria-hidden className="h-16" />}
+            <BulkActionsBar
+              list={list}
               tags={tags}
-              tagUsage={tagUsage}
-              onOpen={openProject}
-              onTagsChange={list.applyTags}
-              selectedIds={list.selectedIds}
-              onToggleSelect={list.toggleSelected}
-              actions={actions}
-              groupDate={groupDate}
-              reference={agora}
+              visible={visible}
+              approvalAreaReady={approvalAreaReady}
+              onGenerate={generateMany}
+              responsibles={responsibles}
             />
-          )}
+          </div>
           {!loading && !error && (
             <ListFooter updatedAt={fetchedAt && formatTime(fetchedAt)}>
               {pluralize(visible.length, "projeto")}
@@ -532,17 +597,6 @@ export function ProjectsView({ tags, list, onOpenDeployTab }: ProjectsViewProps)
           )}
         </Card>
       </PageColumns>
-
-      {/* A barra de seleção fica fixa no rodapé: a folga evita que ela cubra a última linha. */}
-      {list.selectedIds.size > 0 && <div aria-hidden className="h-16" />}
-      <BulkActionsBar
-        list={list}
-        tags={tags}
-        visible={visible}
-        approvalAreaReady={approvalAreaReady}
-        onGenerate={generateMany}
-        responsibles={responsibles}
-      />
 
       <ProjectFilesDialog
         project={selected ? (projects.find((p) => p.id === selected.id) ?? selected) : null}
@@ -559,7 +613,14 @@ export function ProjectsView({ tags, list, onOpenDeployTab }: ProjectsViewProps)
       <GenerateSiteDialog
         project={generating?.project ?? null}
         engine={generating?.engine ?? null}
-        onOpenChange={(value) => !value && setGenerating(null)}
+        // Fechado sem pedir nada, quem veio do projeto volta a ele: a tela de
+        // onde a pessoa saiu não some por causa de um "Cancelar".
+        onOpenChange={(value) => {
+          if (value) return;
+          const voltar = generating?.fromProject ? generating.project : null;
+          setGenerating(null);
+          if (voltar) openClaude(voltar);
+        }}
         onGenerated={() => void list.load(true)}
         // O pedido entrou na fila do Claude: o projeto abre na aba dele, onde
         // o log corre e, depois, o briefing aparece para revisar.
@@ -621,6 +682,32 @@ export function ProjectsView({ tags, list, onOpenDeployTab }: ProjectsViewProps)
         onOpenChange={setManagingTags}
       />
 
+      <SiteCopyDialog
+        project={copying ? (projects.find((p) => p.id === copying.id) ?? copying) : null}
+        draft={copyDraft}
+        onOpenChange={(value) => !value && setCopying(null)}
+        onFinished={list.load}
+        onPushSite={(project) => {
+          setCopying(null);
+          setPushing(project);
+        }}
+      />
+
+      <SiteExtractionDialog
+        project={extracting ? (projects.find((p) => p.id === extracting.id) ?? extracting) : null}
+        draftUrl={extractUrl}
+        onOpenChange={(value) => !value && setExtracting(null)}
+        onFinished={list.load}
+        onOpenFiles={(project) => {
+          setExtracting(null);
+          openFiles(project);
+        }}
+        onGenerate={(project) => {
+          setExtracting(null);
+          startClaudeGeneration(project);
+        }}
+      />
+
       <PushSiteDialog
         project={pushing ? (projects.find((p) => p.id === pushing.id) ?? pushing) : null}
         approvalAreaReady={approvalAreaReady}
@@ -629,8 +716,13 @@ export function ProjectsView({ tags, list, onOpenDeployTab }: ProjectsViewProps)
       />
 
       <ClaudePushDialog
-        project={pushingClaude ? (projects.find((p) => p.id === pushingClaude.id) ?? pushingClaude) : null}
-        onOpenChange={(value) => !value && setPushingClaude(null)}
+        project={pushingClaude ? (projects.find((p) => p.id === pushingClaude.project.id) ?? pushingClaude.project) : null}
+        onOpenChange={(value) => {
+          if (value) return;
+          const voltar = pushingClaude?.fromProject ? pushingClaude.project : null;
+          setPushingClaude(null);
+          if (voltar) openClaude(voltar);
+        }}
       />
 
       <AlertDialog open={Boolean(deleting)} onOpenChange={(value) => !value && setDeleting(null)}>

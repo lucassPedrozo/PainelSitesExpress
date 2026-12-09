@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Check, ExternalLink, FileText, Globe, History, Inbox, Loader2 } from "lucide-react";
-import type { FileKind, Generation, Project } from "@/lib/api";
+import { Check, ExternalLink, FileText, Globe, History, Inbox, Loader2 } from "lucide-react";
+import type { ClaudeSite, FileKind, Generation, Project } from "@/lib/api";
+import { ClaudeScreenImage } from "@/features/claude/claude-screen-image";
 import { claudeImageUrl, fetchFolderFiles, fetchProjectBrief, fileThumbnailUrl, isPanelProject } from "@/lib/api";
-import { describeMaterial, formatDate, formatDateTime, formatDay, pluralize } from "@/lib/format";
+import { describeMaterial, formatDate, formatDateTime, formatDay, pluralize, timeOf } from "@/lib/format";
 import { queryKeys } from "@/lib/query";
+import { useMinute } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 import { ViewBriefButton } from "./brief-prompt";
 import { nextStep } from "@/features/projects/next-step";
@@ -15,12 +16,16 @@ import { ETAPAS, stageOf, toneClass, type Etapa } from "@/features/projects/stag
 import { timelineIcons, timelineToneClass } from "@/features/projects/timeline-icons";
 import type { ProjectActionHandlers } from "@/features/projects/project-actions";
 import { useClaudeProject } from "@/features/claude/use-claude";
+import { previewScreens } from "@/features/claude/claude-screens";
+import { critiqueScores, formatScore, minScoreOf, scoresAverage } from "@/features/claude/claude-pipeline";
 import { When } from "@/components/when";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ClientLink } from "./client-link";
 import { ClaudeIcon } from "@/components/brand-icons";
+import { ClaudeUsageSection } from "./claude-usage-section";
+import { GoTo, Item, Section } from "./summary-section";
 
 /** As abas para onde o Resumo leva: o detalhe de cada bloco mora nelas. */
 export type SummaryTarget = "files" | "timeline" | "claude";
@@ -28,11 +33,15 @@ export type SummaryTarget = "files" | "timeline" | "claude";
 /**
  * A aba "Resumo" do projeto: tudo o que se precisa saber dele numa tela.
  *
- * Na coluna principal, o que conduz o trabalho — o caminho até o domínio, o
- * link do cliente, o site do Claude, o briefing e a publicação. Ao lado, o que
- * se consulta — o material, com as miniaturas, e o que aconteceu por último.
- * Cada bloco leva à aba com o detalhe. Em diálogo estreito, as duas colunas
- * viram uma.
+ * Na coluna principal, de cima para baixo, do que pede ação ao que se
+ * consulta: o caminho até o domínio, o link do cliente (quando falta), a
+ * publicação, o consumo do Claude, o site do Claude e o briefing. Um fio
+ * separa um bloco do outro. Ao lado, o material, com as miniaturas, e o que
+ * aconteceu por último. Cada bloco leva à aba com o detalhe. Em diálogo
+ * estreito, as duas colunas viram uma.
+ *
+ * Com o site feito, o briefing que nunca existiu não pede mais nada: o bloco
+ * sai, em vez de repetir que a pasta não tem o arquivo.
  */
 export function ProjectSummary({
   project,
@@ -49,11 +58,13 @@ export function ProjectSummary({
 }) {
   const site = latestGeneration(project);
   const step = nextStep(project);
+  const now = useMinute();
+  const semBriefing = !project.brief && !project.claude?.briefing;
 
   return (
     <div className="@container">
       <div className="grid gap-x-10 gap-y-8 @4xl:grid-cols-[minmax(0,1fr)_minmax(0,21rem)]">
-        <div className="min-w-0 space-y-8">
+        <div className={cn("min-w-0", BLOCOS)}>
           <ProjectPath project={project} />
 
           {site?.id && (
@@ -66,14 +77,18 @@ export function ProjectSummary({
             />
           )}
 
+          <PublicationSection project={project} />
+
+          <ClaudeUsageSection project={project} now={now} />
+
           {project.claude?.site && <ClaudeSitePreview project={project} onOpen={() => onOpenTab("claude")} />}
 
-          <BriefSection project={project} compact={Boolean(site)} onOpenClaude={() => onOpenTab("claude")} />
-
-          <PublicationSection project={project} />
+          {!(site && semBriefing) && (
+            <BriefSection project={project} compact={Boolean(site)} onOpenClaude={() => onOpenTab("claude")} />
+          )}
         </div>
 
-        <aside className="min-w-0 space-y-8" aria-label="Material e atividade">
+        <aside className={cn("min-w-0", BLOCOS)} aria-label="Material e atividade">
           <MaterialSection project={project} onOpenFiles={() => onOpenTab("files")} onFindDomain={actions.onFindDomain} />
           <RecentSection project={project} onOpenTimeline={() => onOpenTab("timeline")} />
         </aside>
@@ -86,56 +101,11 @@ export function ProjectSummary({
  * Blocos
  * ------------------------------------------------------------------ */
 
-function Section({
-  id,
-  title,
-  icon,
-  meta,
-  action,
-  children,
-}: {
-  id: string;
-  title: string;
-  icon: ReactNode;
-  /** Uma informação curta ao lado do título: o nome do arquivo, a situação. */
-  meta?: ReactNode;
-  /** O atalho para o detalhe, à direita. */
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section aria-labelledby={id} className="space-y-3">
-      <header className="flex min-h-7 flex-wrap items-center gap-x-2.5 gap-y-1">
-        <h3 id={id} className="flex items-center gap-2 text-sm font-semibold [&_svg]:size-4 [&_svg]:text-muted-foreground">
-          {icon}
-          {title}
-        </h3>
-        {meta && <div className="min-w-0 text-xs text-muted-foreground">{meta}</div>}
-        {action && <div className="ml-auto shrink-0">{action}</div>}
-      </header>
-      {children}
-    </section>
-  );
-}
-
-/** O atalho de um bloco para a aba com o detalhe. */
-function GoTo({ children, onClick }: { children: ReactNode; onClick: () => void }) {
-  return (
-    <Button variant="ghost" size="sm" className="-mr-2 text-muted-foreground" onClick={onClick}>
-      {children}
-      <ArrowRight />
-    </Button>
-  );
-}
-
-function Item({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
-  return (
-    <div className={cn("min-w-0", className)}>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </div>
-  );
-}
+/**
+ * Os blocos de uma coluna, um embaixo do outro, com um fio entre eles: o fio
+ * é que diz onde um termina, sem caixa em volta de cada um.
+ */
+const BLOCOS = "space-y-8 [&>*+*]:border-t [&>*+*]:pt-8";
 
 /* ------------------------------------------------------------------ *
  * O caminho até o domínio
@@ -146,11 +116,15 @@ const CAMINHO: Etapa[] = ["material", "geracao", "link", "cliente", "publicacao"
 /** Quando cada etapa se cumpriu — só as que têm uma data que a diga de fato. */
 function pathDates(project: Project): Partial<Record<Etapa, string | null>> {
   const site = latestGeneration(project);
+  // A área guarda só a publicação mais recente, e cada ajuste publica de novo:
+  // o link já existia quando foi ao cliente, então o envio limita a data.
+  const publicado = devAreaOf(site)?.publishedAt ?? null;
+  const enviado = site?.deliveredAt ?? null;
   return {
     material: project.createdTime,
     geracao: site ? (site.origin === "linked" ? (site.linkedAt ?? site.createdAt) : site.createdAt) : null,
-    link: devAreaOf(site)?.publishedAt ?? null,
-    cliente: site?.deliveredAt ?? null,
+    link: (timeOf(enviado) ?? Infinity) < (timeOf(publicado) ?? -Infinity) ? enviado : publicado,
+    cliente: enviado,
     publicacao: project.publication?.configuredAt ?? null,
     "no-ar": liveSinceOf(project),
   };
@@ -190,12 +164,14 @@ function ProjectPath({ project }: { project: Project }) {
               aria-current={estado === "atual" ? "step" : undefined}
               className="relative flex min-w-0 flex-col items-center px-1 text-center"
             >
-              {/* O fio entre as etapas só existe com as seis numa linha. */}
+              {/* O fio entre as etapas só existe com as seis numa linha. Vai da
+                  borda de um círculo à do seguinte (raio de 1rem mais o anel de
+                  4px de cada lado): passando pelo centro, ele riscava o ícone. */}
               {indice > 0 && (
                 <span
                   aria-hidden
                   className={cn(
-                    "absolute top-4 right-1/2 hidden h-0.5 w-full -translate-y-1/2 @2xl:block",
+                    "absolute top-4 right-[calc(50%+1.25rem)] hidden h-0.5 w-[calc(100%-2.5rem)] -translate-y-1/2 rounded-full @2xl:block",
                     indice <= atual ? "bg-success/50" : "bg-border",
                   )}
                 />
@@ -252,23 +228,45 @@ function ProjectPath({ project }: { project: Project }) {
  * O site do Claude
  * ------------------------------------------------------------------ */
 
+/** O que a última crítica disse do site, numa linha: a média, o que falta para a nota e em que rodada. */
+function SiteScoreLine({ site }: { site: ClaudeSite }) {
+  if (!site.critica) return null;
+  const minima = minScoreOf(site);
+  const notas = critiqueScores(site.critica.notas, minima);
+  const abaixo = notas.filter((nota) => !nota.passing);
+  const media = site.critica.media ?? scoresAverage(site.critica.notas);
+  return (
+    <p className="mb-2 text-xs text-muted-foreground">
+      Crítica da rodada {site.critica.rodada}
+      {media !== null && (
+        <>
+          : média <span className="font-medium text-foreground tabular-nums">{formatScore(media)}</span>
+        </>
+      )}
+      {abaixo.length === 0
+        ? `. Todos os critérios em ${minima} ou mais.`
+        : `. ${abaixo.length > 1 ? "Faltam" : "Falta"} para a nota ${minima}: ${abaixo.map((nota) => `${nota.label.toLowerCase()} (${nota.score})`).join(", ")}.`}
+      {site.aceito ? " Entregue como está, por decisão de uma pessoa." : ""}
+    </p>
+  );
+}
+
 /** As primeiras telas do site gerado pelo Claude: como ele está, sem abrir a aba. */
 function ClaudeSitePreview({ project, onOpen }: { project: Project; onOpen: () => void }) {
   const detail = useClaudeProject(project.id);
   const site = detail.data?.site ?? null;
-  const telas = [...(site?.telas ?? [])]
-    // O desktop primeiro: é a vista que diz mais do site de relance.
-    .sort((a, b) => Number(/celular|mobile/i.test(a)) - Number(/celular|mobile/i.test(b)))
-    .slice(0, 3);
+  // O Início, como o visitante chega: o topo no computador e no celular.
+  const telas = previewScreens(site?.telas ?? []);
 
   return (
     <Section
       id="resumo-site-claude"
       title="Site do Claude"
       icon={<ClaudeIcon />}
-      meta={site && <Badge variant={site.entregue ? "success" : "outline"}>{site.situacao}</Badge>}
-      action={<GoTo onClick={onOpen}>Abrir na aba Claude</GoTo>}
+      meta={site && <Badge variant={site.entregue ? "success" : site.abaixoDaNota ? "warning" : "outline"}>{site.situacao}</Badge>}
+      action={<GoTo onClick={onOpen}>{site?.abaixoDaNota ? "Decidir na aba Claude" : "Abrir na aba Claude"}</GoTo>}
     >
+      {site && <SiteScoreLine site={site} />}
       {detail.isPending ? (
         <div className="grid grid-cols-3 gap-2">
           {Array.from({ length: 3 }).map((_, indice) => (
@@ -287,10 +285,10 @@ function ClaudeSitePreview({ project, onOpen }: { project: Project; onOpen: () =
                 type="button"
                 onClick={onOpen}
                 className="group block w-full overflow-hidden rounded-lg border bg-muted/40 outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-                aria-label={`Ver a tela ${arquivo.replace(/\.png$/i, "")} na aba Claude`}
+                aria-label={`Ver as telas ${arquivo.replace(/\.png$/i, "")} na aba Claude`}
               >
-                <img
-                  src={claudeImageUrl(project.id, "telas", arquivo)}
+                <ClaudeScreenImage
+                  src={claudeImageUrl(project.id, "telas", arquivo, site?.telasVersoes?.[arquivo])}
                   alt=""
                   loading="lazy"
                   className="aspect-video w-full object-cover object-top transition group-hover:opacity-90"

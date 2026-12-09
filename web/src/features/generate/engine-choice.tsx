@@ -2,18 +2,19 @@ import { ClaudeIcon, LovableIcon } from "@/components/brand-icons";
 import { Segmented } from "@/components/segmented";
 import { cn } from "@/lib/utils";
 
-/** Quem escreve o site: o Lovable, pela conta conectada, ou o Claude Code desta máquina. */
+/** Quem escreve o site: o Claude Code desta máquina ou o Lovable (descontinuado), pela conta conectada. */
 export type GenerationEngine = "lovable" | "claude";
 
 /** O que cada motor gasta — à vista ao lado da escolha, e não só no hover. */
 const engineCost: Record<GenerationEngine, string> = {
-  lovable: "Gasta crédito do Lovable",
+  lovable: "Descontinuado · gasta crédito do Lovable",
   claude: "Usa a assinatura do Claude Code",
 };
 
 /**
  * A escolha do motor, no cabeçalho de quem gera — vale só para aquela geração
- * (ou aquele lote). O que vem marcado é o padrão das Configurações.
+ * (ou aquele lote). O que vem marcado é o padrão das Configurações — o Claude,
+ * que vem primeiro: o Lovable foi descontinuado.
  */
 export function EngineChoice({
   value,
@@ -36,16 +37,16 @@ export function EngineChoice({
           onChange={onChange}
           options={[
             {
-              value: "lovable",
-              label: "Lovable",
-              icon: <LovableIcon />,
-              title: "O Lovable constrói o site a partir do prompt. Gasta crédito do Lovable.",
-            },
-            {
               value: "claude",
               label: "Claude",
               icon: <ClaudeIcon />,
               title: "O Claude Code desta máquina escreve o briefing e o site. Consome a assinatura do Claude Code.",
+            },
+            {
+              value: "lovable",
+              label: "Lovable",
+              icon: <LovableIcon />,
+              title: "Descontinuado. O Lovable constrói o site a partir do prompt e gasta crédito do Lovable.",
             },
           ]}
         />

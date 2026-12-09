@@ -1,20 +1,27 @@
 import type { DashboardRow } from "@/features/dashboard/dashboard-metrics";
 
 /**
- * Os projetos novos do mês, dia a dia: os recebidos pelo Drive e os criados
- * no painel. A conta é a do Dashboard ("Recebidos"): as mesmas linhas
- * (`buildRows` — sem ocultos, sem projeto só de arquivos, sem coleta repetida
- * de um domínio) e a mesma data, a da chegada da pasta ou da criação no
- * painel. Assim o número daqui nunca diverge do de lá.
+ * Os projetos do mês, dia a dia, nas duas leituras do gráfico do topo:
+ *
+ * - **novos**: os recebidos pelo Drive e os criados no painel, juntos. A conta
+ *   é a do Dashboard ("Recebidos"): as mesmas linhas (`buildRows` — sem
+ *   ocultos, sem projeto só de arquivos, sem coleta repetida de um domínio) e a
+ *   mesma data, a da chegada da pasta ou da criação no painel;
+ * - **gerados**: os projetos cuja geração começou no dia — a mesma conta do
+ *   "Gerados" do Dashboard (`generatedAt`, sem os sites vinculados de fora).
+ *
+ * Assim o número daqui nunca diverge do de lá.
  */
+export type IntakeKey = "received" | "generated";
+
 export type IntakeDay = {
   /** O dia do mês, de 1 a 31. */
   day: number;
   /** Meia-noite do dia, no fuso de quem olha. */
   at: number;
   /** `null` nos dias que ainda não chegaram: a linha para no dia de hoje. */
-  drive: number | null;
-  panel: number | null;
+  received: number | null;
+  generated: number | null;
 };
 
 export type MonthIntake = {
@@ -26,10 +33,12 @@ export type MonthIntake = {
   days: IntakeDay[];
   /** O dia de hoje no mês (1–31). */
   today: number;
-  totals: { drive: number; panel: number };
+  totals: Record<IntakeKey, number>;
+  /** Dos novos do mês, quantos vieram de cada lado. */
+  receivedBySource: { drive: number; panel: number };
 };
 
-const monthLabel = (date: Date) => {
+export const monthLabel = (date: Date) => {
   const texto = date.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
   return `${texto.charAt(0).toLocaleUpperCase("pt-BR")}${texto.slice(1)}`;
 };
@@ -41,15 +50,26 @@ export function monthIntake(rows: DashboardRow[], reference: number): MonthIntak
   const total = new Date(ano, mes + 1, 0).getDate();
   const hoje = agora.getDate();
 
-  const drive = new Array<number>(total).fill(0);
-  const panel = new Array<number>(total).fill(0);
+  // O índice do dia no mês, ou `null` fora dele. Uma data à frente do relógio
+  // (fuso, relógio da pasta) conta hoje.
+  const diaDe = (time: number | null) => {
+    if (time === null) return null;
+    const quando = new Date(time);
+    if (quando.getFullYear() !== ano || quando.getMonth() !== mes) return null;
+    return Math.min(quando.getDate(), hoje) - 1;
+  };
+
+  const received = new Array<number>(total).fill(0);
+  const generated = new Array<number>(total).fill(0);
+  const receivedBySource = { drive: 0, panel: 0 };
   for (const row of rows) {
-    const quando = new Date(row.receivedAt);
-    if (quando.getFullYear() !== ano || quando.getMonth() !== mes) continue;
-    // Uma data à frente do relógio (fuso, relógio da pasta) conta hoje.
-    const dia = Math.min(quando.getDate(), hoje) - 1;
-    if (row.project.source === "panel") panel[dia] += 1;
-    else drive[dia] += 1;
+    const chegou = diaDe(row.receivedAt);
+    if (chegou !== null) {
+      received[chegou] += 1;
+      receivedBySource[row.project.source === "panel" ? "panel" : "drive"] += 1;
+    }
+    const gerou = row.linked ? null : diaDe(row.generatedAt);
+    if (gerou !== null) generated[gerou] += 1;
   }
 
   const days = Array.from({ length: total }, (_, index) => {
@@ -58,17 +78,19 @@ export function monthIntake(rows: DashboardRow[], reference: number): MonthIntak
     return {
       day,
       at: new Date(ano, mes, day).getTime(),
-      drive: passou ? drive[index] : null,
-      panel: passou ? panel[index] : null,
+      received: passou ? received[index] : null,
+      generated: passou ? generated[index] : null,
     };
   });
 
+  const soma = (lista: number[]) => lista.reduce((a, b) => a + b, 0);
   return {
     monthStart: new Date(ano, mes, 1).getTime(),
     label: monthLabel(agora),
     days,
     today: hoje,
-    totals: { drive: drive.reduce((a, b) => a + b, 0), panel: panel.reduce((a, b) => a + b, 0) },
+    totals: { received: soma(received), generated: soma(generated) },
+    receivedBySource,
   };
 }
 
