@@ -1345,12 +1345,12 @@ As garantias do executor, cada uma com teste:
 - **Login da assinatura, nunca chave de API.** As variáveis de chave não entram no
   ambiente do claude, e a execução é interrompida se o próprio claude disser, no
   `system/init`, que achou uma (`apiKeySource`).
-- **Só a conta info@joinvix.com.br.** Antes de cada `claude -p` (geração, ajuste,
+- **Só contas @joinvix.com.br.** Antes de cada `claude -p` (geração, ajuste,
   crítica, refino, teste do login e edição livre), o executor roda
   `claude auth status --json` com o mesmo executável e o mesmo ambiente. Se o
   claude não estiver logado, estiver em outra conta ou não responder, nada é
-  lançado e a execução termina em falha dizendo por quê. A conta fica em
-  `CONTA_DO_PAINEL`, em `server/src/engines/claude/executor.js`. A conferência não
+  lançado e a execução termina em falha dizendo por quê. A regra fica em
+  `DOMINIO_DO_PAINEL`, em `server/src/engines/claude/executor.js`. A conferência não
   gasta nada da assinatura.
 - **Lista fechada.** Ferramentas `Bash`, `Read`, `Edit`, `Write`, `Glob` e `Grep`; no
   Bash, só os `npm run -s cliente | new-project | step | tool` do runbook.

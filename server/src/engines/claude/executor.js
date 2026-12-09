@@ -95,11 +95,14 @@ const FERRAMENTA_FORA_DO_CONTRATO = /^(WebFetch|WebSearch|PowerShell|REPL|Agent|
 export const MSG_LOGIN = "Falha de autenticação do Claude Code: rode `claude` no terminal e faça login.";
 
 /**
- * A única conta do Claude Code pela qual o painel executa. Antes de cada
- * `claude -p`, o próprio claude diz em que conta entraria; se não for esta, a
- * execução não começa.
+ * O domínio das contas do Claude Code pelas quais o painel executa: qualquer
+ * conta `@joinvix.com.br`. Antes de cada `claude -p`, o próprio claude diz em
+ * que conta entraria; se não for de lá, a execução não começa.
  */
-export const CONTA_DO_PAINEL = "info@joinvix.com.br";
+export const DOMINIO_DO_PAINEL = "joinvix.com.br";
+
+/** Uma conta da Joinvix: um nome e o domínio, nada antes nem depois. */
+const CONTA_DA_JOINVIX = new RegExp(`^[^@\\s]+@${DOMINIO_DO_PAINEL.replace(/\./g, "\\.")}$`);
 
 /** Quanto o `claude auth status` tem para responder. */
 const ESPERA_DA_CONTA_MS = 30_000;
@@ -123,15 +126,15 @@ export function motivoDaConta(saida) {
     // resposta que não é JSON: não dá para confirmar a conta
   }
   if (!status || typeof status !== "object") {
-    return `Não consegui confirmar em que conta o Claude Code está logado (\`claude auth status\` não respondeu). O painel só executa pela conta ${CONTA_DO_PAINEL}; a execução não foi iniciada.`;
+    return `Não consegui confirmar em que conta o Claude Code está logado (\`claude auth status\` não respondeu). O painel só executa por contas @${DOMINIO_DO_PAINEL}; a execução não foi iniciada.`;
   }
   if (status.loggedIn !== true) {
-    return `O Claude Code não está logado. Rode \`claude\` no terminal e entre com a conta ${CONTA_DO_PAINEL}. A execução não foi iniciada.`;
+    return `O Claude Code não está logado. Rode \`claude\` no terminal e entre com uma conta @${DOMINIO_DO_PAINEL}. A execução não foi iniciada.`;
   }
   const email = typeof status.email === "string" ? status.email.trim().toLowerCase() : "";
-  if (email !== CONTA_DO_PAINEL) {
+  if (!CONTA_DA_JOINVIX.test(email)) {
     const qual = email ? `na conta ${email}` : "sem uma conta identificada (login por chave ou token)";
-    return `O Claude Code está logado ${qual}, e o painel só executa pela conta ${CONTA_DO_PAINEL}. Rode \`claude\` no terminal, saia com /logout e entre com ${CONTA_DO_PAINEL}. A execução não foi iniciada.`;
+    return `O Claude Code está logado ${qual}, e o painel só executa por contas @${DOMINIO_DO_PAINEL}. Rode \`claude\` no terminal, saia com /logout e entre com uma conta @${DOMINIO_DO_PAINEL}. A execução não foi iniciada.`;
   }
   return null;
 }
@@ -383,7 +386,7 @@ export function criarExecutor({ motor, caminhos, opcoes = () => ({}), registrar 
    * painel sumir.
    *
    * Antes de lançar, o claude diz em que conta está logado: fora da conta do
-   * painel ({@link CONTA_DO_PAINEL}), nada é lançado. Todo `claude -p` do
+   * painel ({@link DOMINIO_DO_PAINEL}), nada é lançado. Todo `claude -p` do
    * painel passa por aqui — geração, ajuste, crítica, teste do login e edição livre.
    *
    * @param {{ comando: import("./command.js").Comando, entrada: string, env: Record<string, string>,

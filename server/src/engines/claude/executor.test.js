@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, describe, it } from "node:test";
-import { CONTA_DO_PAINEL, motivoDaConta, pidVivo, foraDoContrato } from "./executor.js";
+import { DOMINIO_DO_PAINEL, motivoDaConta, pidVivo, foraDoContrato } from "./executor.js";
 import { bancada, esperar, SEGREDOS_DO_PAINEL } from "./fixtures/apoio.mjs";
 
 /**
@@ -315,11 +315,11 @@ describe("o que interrompe ou reprova uma execução", () => {
     b.estado.cenario = "ok";
   });
 
-  it("o painel só executa pela conta info@joinvix.com.br: outra conta, sem login ou sem resposta, nada é lançado", async () => {
-    assert.equal(CONTA_DO_PAINEL, "info@joinvix.com.br");
+  it("o painel só executa por contas @joinvix.com.br: outra conta, sem login ou sem resposta, nada é lançado", async () => {
+    assert.equal(DOMINIO_DO_PAINEL, "joinvix.com.br");
     for (const [cenario, esperado] of [
-      ["outra-conta", /logado na conta outra@exemplo\.com, e o painel só executa pela conta info@joinvix\.com\.br/],
-      ["deslogado", /não está logado\. Rode `claude` no terminal e entre com a conta info@joinvix\.com\.br/],
+      ["outra-conta", /logado na conta outra@exemplo\.com, e o painel só executa por contas @joinvix\.com\.br/],
+      ["deslogado", /não está logado\. Rode `claude` no terminal e entre com uma conta @joinvix\.com\.br/],
       ["sem-status", /Não consegui confirmar em que conta o Claude Code está logado/],
     ]) {
       b.estado.cenario = cenario;
@@ -339,7 +339,7 @@ describe("o que interrompe ou reprova uma execução", () => {
     const antes = b.chamadas().length;
     const teste = await b.executor.testarClaude();
     assert.equal(teste.ok, false);
-    assert.match(teste.mensagem, /só executa pela conta info@joinvix\.com\.br/);
+    assert.match(teste.mensagem, /só executa por contas @joinvix\.com\.br/);
     assert.equal(b.chamadas().length, antes);
     b.estado.cenario = "ok";
   });
@@ -348,7 +348,11 @@ describe("o que interrompe ou reprova uma execução", () => {
     const status = (extra) => JSON.stringify({ loggedIn: true, authMethod: "claude.ai", ...extra });
     assert.equal(motivoDaConta(status({ email: "info@joinvix.com.br" })), null);
     assert.equal(motivoDaConta(status({ email: " INFO@Joinvix.com.br " })), null);
-    assert.match(motivoDaConta(status({ email: "info@joinvix.com.br.outro.com" })), /só executa pela conta/);
+    // Qualquer conta do domínio serve; parecidas não.
+    assert.equal(motivoDaConta(status({ email: "lucas.pedrozo@joinvix.com.br" })), null);
+    for (const email of ["info@joinvix.com.br.outro.com", "info@outro.joinvix.com.br", "info@joinvix.com", "@joinvix.com.br", "a b@joinvix.com.br", "x@y@joinvix.com.br"]) {
+      assert.match(motivoDaConta(status({ email })), /só executa por contas/, email);
+    }
     assert.match(motivoDaConta(status({})), /sem uma conta identificada/);
     assert.match(motivoDaConta(JSON.stringify({ loggedIn: false, email: "info@joinvix.com.br" })), /não está logado/);
     assert.match(motivoDaConta(""), /Não consegui confirmar/);
