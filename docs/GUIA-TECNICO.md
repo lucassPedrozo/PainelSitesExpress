@@ -150,7 +150,7 @@ O arquivo `.env` na raiz define:
 | `LOVABLE_ENABLE_GENERATION` | `1` libera as chamadas que gastam crédito (padrão `0`)       |
 | `LOVABLE_MAX_ATTACHMENTS` | Teto de anexos por envio (padrão 20)                            |
 | `LOVABLE_MAX_ATTACHMENT_BYTES` | Teto por anexo (padrão 64 MB)                              |
-| `GENERATION_ENGINE`       | O motor que vem marcado na tela de geração: `lovable` (padrão) ou `claude` |
+| `GENERATION_ENGINE`       | O motor que vem marcado na tela de geração: `claude` (padrão) ou `lovable` (descontinuado) |
 | `CLAUDE_ENABLE_GENERATION` | `1` libera o uso do Claude Code, que consome a assinatura (padrão `0`) |
 | `CLAUDE_MODEL`            | Opcional: modelo do Claude Code; vazio usa o que o motor espera (`claude-opus-5-5`) |
 | `CLAUDE_REASONING_EFFORT`           | Opcional: esforço de raciocínio (`low`, `medium`, `high`, `xhigh`, `max`); vazio usa o que o motor espera |
@@ -161,12 +161,14 @@ O arquivo `.env` na raiz define:
 | `CLAUDE_MOTION`           | Opcional: movimento dos sites (`discreto`, `expressivo`, `cinematografico`); vazio usa o padrão do motor |
 | `CLAUDE_HUMAN_APPROVAL`   | Escolha da rota criativa: vazio usa o padrão do motor, `1` para depois da direção e espera alguém escolher, `0` segue |
 | `CLAUDE_BIN` / `CLAUDE_BROWSER_PATH` | Opcionais: caminho do `claude` e do navegador das capturas, se o painel não os achar |
+| `CLAUDE_USD_BRL`          | Opcional: reais por dólar no consumo de cada projeto; vazio usa a cotação da AwesomeAPI, relida a cada hora |
 | `PIXABAY_API_KEY`         | Chave do Pixabay para o banco de imagens na geração (vazia, a aba fica desligada) |
 | `GEMINI_API_KEY`          | Chave gratuita do Gemini (AI Studio) para o assistente da geração (vazia, o botão some) |
 | `GEMINI_MODEL`            | Opcional: modelo Flash preferido; vazio usa `gemini-flash-lite-latest` e `gemini-flash-latest` |
 | `GITHUB_TOKEN`            | Token fine-grained usado pela publicação                        |
 | `GITHUB_ORG`              | Organização do GitHub cujos repositórios aparecem no Deploy      |
 | `DEFAULT_FTP_HOST`        | Opcional: pré-preenche o servidor FTP em repositórios novos      |
+| `HOSTING_SERVERS`         | Opcional: `Nome=IP, Nome=IP` dos servidores de hospedagem; a publicação confere se o domínio já aponta para um deles |
 | `SERVER_HOST`             | Interface de escuta da API (padrão `127.0.0.1`)                  |
 | `PANEL_ACCESS_TOKEN`      | Chave de acesso ao painel — obrigatória fora do loopback          |
 | `BETTERLINKS_MCP_URL`     | Endpoint MCP do BetterLinks, que encurta o link do cliente         |
@@ -369,13 +371,13 @@ para as conexões de entrada no painel.
   etapa, problema e grupo de trabalho, e o selo, os contadores, o filtro, a
   ordem da lista e o Dashboard leem dali. *No ar* vem da publicação do mesmo domínio
   (com ou sem `www.`) e só vale depois de uma execução de deploy terminar com sucesso
-  no GitHub. As colunas: projeto (o domínio; embaixo, o nome e o material; depois,
-  os selos da ferramenta e as tags, numa linha só deles), etapa, última atividade
-  (abaixo de 1280 px, sob o selo de etapa), situação (a frase do porquê; o passo por extenso
+  no GitHub. As colunas: projeto (o domínio com os selos da ferramenta e uma tag ao
+  lado; embaixo, a data, o material e o responsável), etapa, última atividade
+  (abaixo de 1152 px, sob o selo de etapa), situação (a frase do porquê; o passo por extenso
   repetia o selo e o botão) e a ação, com o botão sempre da mesma largura e, sob ele, "Abrir site" (o domínio) e
   "Abrir área de aprovação" (o link do cliente; cinza e desligado quando não há).
-  Sob o nome, a origem e a data: "Pasta do Google Drive · recebida em…" ou "Criado
-  no painel em…". Toda linha (e todo cartão no celular) tem a mesma altura; o que é
+  A origem vem pelo ícone (a marca do Drive ou a do painel) antes da data; a frase
+  por extenso ("Recebida no Drive em…", "Criado no painel em…") fica no título. Toda linha (e todo cartão no celular) tem a mesma altura; o que é
   longo corta. Só a coluna do projeto cresce, e a
   coluna lateral (fila do Claude e atividade recente) fica ao lado da lista só a
   partir de 1600 px; abaixo disso, desce para debaixo dela.
@@ -397,8 +399,9 @@ para as conexões de entrada no painel.
   e passa a mostrar *Outra coleta* com a ferramenta do site, em vez de pedir *Gerar*. O
   passo é "Abrir coleta do site". Como os projetos só de arquivos, ela fica fora dos
   contadores, do Dashboard e do relatório: o site do domínio conta uma vez, na coleta dele.
-- **Topo da tela**: o gráfico dos projetos novos do mês, recebidos pelo Drive e
-  criados no painel, dia a dia. Os grupos de trabalho — cinco do que depende de alguém
+- **Topo da tela**: o gráfico dos projetos do mês, dia a dia, numa linha só, com a
+  troca entre **Novos** (recebidos pelo Drive e criados no painel, juntos) e **Gerados**
+  (os que começaram a ser gerados no dia). Os grupos de trabalho — cinco do que depende de alguém
   da equipe (*Resolver*, *Revisar*, *Gerar*, *Criar link*, *Enviar ao cliente*) e três
   do que espera o painel ou o cliente (*Em andamento*, *Com o cliente*, *Sem material*)
   — ordenam a lista por prioridade, e o Dashboard leva à lista já filtrada pelo que
@@ -636,6 +639,27 @@ para as conexões de entrada no painel.
   workflow) e simulações não contam. Antes o painel marcava *No ar* no disparo: na
   primeira conferência, um dos sites tinha os quatro disparos falhos e
   estava no ar por um push feito logo depois.
+  A lista de execuções é pedida ao GitHub **sem** `?branch=` e filtrada pela branch
+  aqui (`listWorkflowRuns`, que pede 3× a página para sobrar o bastante depois do
+  filtro). Com o filtro, o GitHub responde por um índice de busca que pode atrasar:
+  no incidente de 02/12/2026 ele ficou mais de 6 min sem mostrar execuções que já
+  existiam — e já tinham terminado com sucesso —, e o card ficou parado em
+  *Esperando o GitHub iniciar…*. O filtro por data (`created>=`) usa o mesmo índice
+  e tem o mesmo atraso.
+- **Execuções**: uma seção própria, entre Deploy e Configurações, com tudo o que
+  está rodando agora e o histórico do que terminou, de todos os projetos. *Em
+  andamento* junta as publicações no domínio e na área de aprovação (esperando o
+  GitHub, rodando com o passo atual, ou já concluídas e sendo conferidas), a fila do
+  Claude (rodando, esperando a vez e interrompidas por um reinício) e as gerações no
+  Lovable; atualiza a cada 5 s enquanto houver algo e a cada 30 s sem nada. Uma
+  execução esperando o GitHub iniciar há mais de 5 min ganha um aviso com o link do
+  [githubstatus.com](https://www.githubstatus.com). O *Histórico* mostra as últimas
+  execuções terminadas (60, e até 200 com **Mostrar mais**), com filtros **GitHub**,
+  **Claude** e **Com problema**. As do GitHub ficam em `runHistory`, no banco (até
+  400, gravadas quando o painel confere o resultado da última execução de cada
+  repositório); as do Claude vêm do registro do motor (`claude.runs`). Uma execução
+  marcada *Não iniciou* (o painel desistiu de esperar) some do histórico quando o
+  GitHub mostra, depois, a execução de verdade daquele disparo.
 - **Verificação automática dos links de cliente**, a cada 30 min por padrão
   (`PREVIEW_WATCH_INTERVAL_MS`; `0` desliga e deixa só o botão manual).
 - Tema claro/escuro.
@@ -652,6 +676,8 @@ para as conexões de entrada no painel.
 | `POST /api/projects/:id/generations/:lovableId/reply` | Responde ao agente parado — **gasta crédito**, exige `confirm: true` |
 | `PUT /api/projects/:id/generations/:lovableId/repository` | Liga o site ao repositório em que ele é publicado |
 | `GET /api/deploy/publications` | Domínios publicados e o último envio de cada um              |
+| `GET /api/deploy/dns?domain=&fresh=1` | Para onde o domínio aponta: a zona DNS (NS e provedor, ou um dos nossos servidores) e os registros A da raiz e do `www`, lidos da própria zona e comparados com `HOSTING_SERVERS`. Cache de 60 s; `fresh=1` ignora |
+| `GET /api/executions?limit=`  | Execuções em andamento (GitHub, fila do Claude, Lovable) e as últimas terminadas (`limit` padrão 60, máximo 200) |
 | `GET /api/health`             | Status da API e pasta raiz configurada                       |
 | `PUT /api/projects/:id/generations/:lovableId/share-link` | Registra o Share preview e garante o link curto |
 | `POST /api/projects/:id/generations/:lovableId/share-link/check` | Reconfere um link |
@@ -746,6 +772,7 @@ limitada (8 simultâneas, ~2,3s para 61 projetos) e guardadas no cache por 60s.
 │       │   ├── claude.js         # rotas /api/claude e /api/projects/:id/claude, e os ajustes (edits)
 │       │   ├── assistant.js      # o assistente (Gemini) da tela de geração
 │       │   ├── deploy.js         # rotas /api/deploy
+│       │   ├── executions.js     # rota /api/executions (a tela Execuções)
 │       │   └── settings.js       # rotas /api/settings (a tela de Configurações)
 │       ├── security/
 │       │   ├── authenticate.js   # quem está falando com a API
@@ -765,6 +792,7 @@ limitada (8 simultâneas, ~2,3s para 61 projetos) e guardadas no cache por 60s.
 │       │   ├── local-projects.js # projetos criados no painel
 │       │   ├── generations.js  # sites gerados e o link do cliente
 │       │   ├── publications.js # histórico de publicação
+│       │   ├── run-history.js  # as execuções do GitHub que terminaram (domínio e área de aprovação)
 │       │   ├── claude.js       # registro do motor Claude: projetos, fila e execuções
 │       │   ├── repo-edits.js   # a memória dos ajustes pelo Claude em sites de repositório
 │       │   └── access-users.js # chaves de acesso (em hash)
@@ -804,6 +832,7 @@ limitada (8 simultâneas, ~2,3s para 61 projetos) e guardadas no cache por 60s.
 │       │       ├── edicao/         # a edição livre (ajustes em sites de repositório)
 │       │       └── fixtures/       # o claude falso e o motor de mentira dos testes
 │       ├── devarea/   # a área de aprovação: cada site numa pasta própria de um domínio
+│       ├── executions/ # o que está rodando e o que terminou, juntado para a tela Execuções
 │       ├── preview/
 │       │   ├── share-link.js # classificação do link "Share preview"
 │       │   └── service.js    # link do cliente e varredura periódica
@@ -865,6 +894,7 @@ limitada (8 simultâneas, ~2,3s para 61 projetos) e guardadas no cache por 60s.
         │   ├── repo-edits/     # a aba Ajustes: pedidos ao Claude em sites de repositório
         │   ├── dashboard/      # Dashboard, linha do tempo dos projetos e relatório para pagamento
         │   ├── settings/       # tela de configuração, com o estado do motor Claude
+        │   ├── executions/     # tela Execuções: o que roda agora e o histórico
         │   └── deploy/         # tela de publicação
         └── lib/
             ├── api/   # cliente da API: http.ts e errors.ts (comuns) e um módulo por assunto
@@ -907,8 +937,8 @@ arquivo entre os temas.
 
 ## Banco do painel e backup
 
-Tags, apelidos, gerações, links de cliente, chaves de acesso e histórico de
-publicação vivem num arquivo só: `server/data/painel.json`. Até a versão anterior ele
+Tags, apelidos, gerações, links de cliente, chaves de acesso, histórico de
+publicação e o histórico de execuções do GitHub vivem num arquivo só: `server/data/painel.json`. Até a versão anterior ele
 se chamava `tags.json` — quando só guardava tags —, e é renomeado sozinho na primeira
 leitura, sem perder nada. A escrita é atômica (temporário + `rename`), então uma
 gravação interrompida não deixa JSON pela metade, e uma falha de gravação não impede as
@@ -1191,7 +1221,8 @@ feito para ela continuar assim (`server/src/gemini/`):
 
 O painel produz sites por dois motores, escolhidos **a cada geração**, na própria tela:
 o **Lovable** e o **Claude** — o Claude Code desta máquina, pelo login da assinatura
-(seção seguinte). `GENERATION_ENGINE` só diz qual vem marcado; a escolha aparece
+(seção seguinte). O Lovable foi descontinuado: o Claude vem marcado sempre, a não ser
+que `GENERATION_ENGINE=lovable` peça o contrário, e aparece primeiro na escolha. A escolha aparece
 quando os dois servem para o projeto (projeto criado no painel não tem geração pelo
 Lovable, e o Claude some onde o pacote do motor não está instalado). O estado de cada
 motor aparece em Configurações → Geração de sites, e o registro que o informa é
@@ -1314,6 +1345,13 @@ As garantias do executor, cada uma com teste:
 - **Login da assinatura, nunca chave de API.** As variáveis de chave não entram no
   ambiente do claude, e a execução é interrompida se o próprio claude disser, no
   `system/init`, que achou uma (`apiKeySource`).
+- **Só a conta info@joinvix.com.br.** Antes de cada `claude -p` (geração, ajuste,
+  crítica, refino, teste do login e edição livre), o executor roda
+  `claude auth status --json` com o mesmo executável e o mesmo ambiente. Se o
+  claude não estiver logado, estiver em outra conta ou não responder, nada é
+  lançado e a execução termina em falha dizendo por quê. A conta fica em
+  `CONTA_DO_PAINEL`, em `server/src/engines/claude/executor.js`. A conferência não
+  gasta nada da assinatura.
 - **Lista fechada.** Ferramentas `Bash`, `Read`, `Edit`, `Write`, `Glob` e `Grep`; no
   Bash, só os `npm run -s cliente | new-project | step | tool` do runbook.
   Modo `dontAsk` com `--permission-prompts none`: o que não está na lista é recusado.
@@ -1334,6 +1372,7 @@ As garantias do executor, cada uma com teste:
   fica com o modelo das Configurações.
 - **Vários sites nascem ao mesmo tempo**, até `CLAUDE_PARALLEL_SITES` (3 por padrão): briefing, geração, continuação, crítica e refino de cada um seguem sem esperar os outros. Quando uma etapa termina, a vaga continua com o site enquanto o passo seguinte dele entra na fila, e esse passo passa à frente dos pedidos que ainda não começaram: um site novo não para outro no meio. Cada site é comparado com os já entregues; dois nascendo juntos não se enxergam.
 - **Os ajustes rodam ao lado da criação**, em cota própria, até `CLAUDE_PARALLEL_ADJUSTMENTS` de uma vez (5 por padrão; `0` volta a uma fila só, criação e ajustes, um de cada vez). Nunca duas execuções no mesmo site. Cada execução anota o projeto em que as ferramentas dela agem em um arquivo próprio (`<dados>/joinvixable/atual/<id>.txt`, passado em `JOINVIXABLE_ATUAL`), e uma não escreve no projeto da outra.
+- **O pedido do ajuste vai por arquivo, e pode ser livre.** O pedido tem até 20 mil caracteres. Ao pedir o ajuste, o painel grava `projects/<slug>/.session/pedido-pendente.json` (`{ pedido, livre }`, em `attachments.js`, `gravarPedidoPendente`) e o `step start ajuste` o consome sem que o texto passe pela linha de comando (que no Windows quebra perto de 8 mil caracteres). Com **"Ajuste livre"** ligado na vista Ajustes (`livre: true` no `POST .../adjust`), a etapa recebe `prompts/ajuste-livre.md`: o pedido passa por cima das regras de direção de arte, de movimento e de texto, e o agente pode reescrever `design-brief.json` (cores e fontes), com `src/tokens.css` gerado de novo. Continuam valendo as travas técnicas: arquivos travados, build e validação, medições graves, logotipo, dados de contato e assinatura da JoinVix. A etapa fica com `livre: true` e aparece com o selo "Livre" em "Ajustes feitos".
 - **O tipo do site muda depois de gerado.** No card do site, "Várias páginas" grava `multiplas_paginas` no briefing do projeto (e no do cliente) pela consulta `tipo-de-site`, sem usar o Claude. Ligado, o ajuste recebe as regras de páginas (`prompts/paginas-ajuste.md`) e a validação aceita as páginas que `content.json` listar; num site entregue elas não precisam mais ser as do design brief, então um ajuste cria, tira ou divide páginas. Desligar é recusado enquanto o site tiver outras páginas.
 - **O que é do mesmo build não é refeito.** As telas, as medições e a forma de um site ficam guardadas na sessão dele com o carimbo do `dist` (`telas.json`, `medidas.json`, `forma.json`) e valem enquanto o build for o mesmo; as capturas e as medições usam vários navegadores de uma vez (`navegadores_em_paralelo`, em `joinvixable/config/limits.json`). A validação que o painel pede depois de cada execução só refaz o build quando algum arquivo mudou desde a última que passou (`validacao.json`).
 - **Sucesso é código de saída 0 e a validação do motor passando.** *Aguardando
@@ -1351,6 +1390,25 @@ As garantias do executor, cada uma com teste:
 - **O custo que aparece é a estimativa do Claude Code**: o `total_cost_usd` que o CLI
   informa de cada execução, a preço de API. O consumo de verdade sai da assinatura, e
   o número é sempre mostrado com esse rótulo.
+- **O consumo de cada projeto fica à parte** (`claude.usage` no banco,
+  `store/claude.js`): quando uma execução termina, entram o custo estimado, os tokens
+  (do `usage` do evento `result`: entrada, saída, cache lido e gravado), a duração e o
+  tipo do pedido. As execuções saem do registro depois das 300 mais recentes; o
+  consumo, não — o total do projeto vale desde a primeira. Na subida, as execuções
+  terminadas que ainda não têm consumo entram nele, com os tokens lidos do fim do
+  stream delas quando ele ainda está em disco. O Resumo do projeto mostra o total em
+  reais (cotação fixada em `CLAUDE_USD_BRL` ou a da AwesomeAPI, relida a cada hora),
+  os tokens, os ajustes, o gasto dia a dia e o que cada tipo de pedido custou.
+
+  O `total_cost_usd` do Claude Code é o da **sessão**, não o da execução: ao retomar
+  (`--resume`), ele restaura o acumulado da sessão e soma o novo. Ajuste, refino e
+  continuação retomam a sessão do site, então o painel guarda o informado
+  (`sessionCostUsd`), a sessão (`sessionId`) e a retomada (`resumed`), e o custo da
+  execução (`costUsd`) é o informado menos o último informado da sessão retomada
+  (`custosPorExecucao`, em `store/claude.js`). Até 26/10/2026 o painel somava o
+  informado, e um site com vários ajustes aparecia com até quatro vezes o gasto; os
+  registros antigos são recalculados na subida, com a sessão tirada do registro da
+  execução. Os tokens do `usage` já são só os da execução.
 
 ### A sequência de um site
 
@@ -1547,6 +1605,7 @@ Só roda no clique, depois da confirmação, com a trava ligada e sem nada em an
 | `DELETE /api/claude/queue/interrupted/:itemId` | Descarta uma interrompida |
 | `DELETE /api/claude/queue/:itemId` | Tira da fila um pedido que ainda espera |
 | `GET /api/projects/:id/claude` | Briefing, revisão, site (com o pipeline, as rotas e a última crítica) e execuções do projeto |
+| `GET /api/projects/:id/claude/usage` | O consumo do projeto, execução por execução (estimativa a preço de API), e a cotação do dólar |
 | `GET /api/projects/:id/claude/material` | O material do projeto, classificado |
 | `GET /api/projects/:id/claude/runs/:runId/log` | O log legível de uma execução |
 | `GET /api/projects/:id/claude/images/:tipo?path=` | Telas, foto do material ou miniatura |
@@ -1557,9 +1616,12 @@ Só roda no clique, depois da confirmação, com a trava ligada e sem nada em an
 | `PUT /api/projects/:id/claude/briefing` | Grava o briefing corrigido |
 | `POST /api/projects/:id/claude/generate/preview` | Ensaio do site — não gasta |
 | `POST /api/projects/:id/claude/generate` | Pede o site — **gasta**. Em `opcoes`, as opções do site, gravadas no briefing antes de o pedido entrar na fila |
-| `POST /api/projects/:id/claude/adjust` | Pede um ajuste — **gasta**. Em `anexos`, as imagens que seguem com ele |
-| `PUT /api/projects/:id/claude/adjust/attachments` | Sobe uma imagem do próximo ajuste (corpo cru; PNG, JPG, WebP ou GIF, até 8 MB, seis por pedido). Fica em `.session/anexos/` do site, fora do que vai ao GitHub |
+| `POST /api/projects/:id/claude/adjust` | Pede um ajuste — **gasta**. `pedido` até 20 mil caracteres; em `anexos`, os arquivos que seguem com ele; `livre: true` passa por cima das regras de direção de arte do motor |
+| `PUT /api/projects/:id/claude/adjust/attachments` | Sobe um arquivo do próximo ajuste (corpo cru, até 20 MB, vinte por pedido). Aceita imagem (PNG, JPG, WebP, GIF, AVIF, ICO, SVG sem script), PDF, texto (TXT, MD, CSV, JSON, HTML, CSS), fonte (WOFF, WOFF2, TTF, OTF), MP4, WebM e MP3 — conferidos pelo conteúdo; texto e SVG pela extensão, se forem UTF-8. Os que vão ao site o motor copia para `public/img/` (imagem) ou `public/arquivos/`. Fica em `.session/anexos/` do site, fora do que vai ao GitHub |
 | `DELETE /api/projects/:id/claude/adjust/attachments` | Tira uma imagem do rascunho |
+| `GET /api/projects/:id/files-for-adjustments` | Os arquivos do projeto (ver "Arquivos do projeto", abaixo), com o caminho com que vieram e se chegaram depois do último ajuste |
+| `PUT /api/projects/:id/files-for-adjustments?path=` | Guarda um arquivo nos arquivos do projeto, no caminho com que veio (numa pasta, a partir dela). Corpo cru, até 50 MB; os mesmos tipos do anexo do ajuste, mais Word, Excel, PowerPoint e OpenDocument, que viram o texto e as imagens de dentro. O mesmo caminho enviado de novo troca o anterior |
+| `DELETE /api/projects/:id/files-for-adjustments?path=` | Tira um arquivo ou uma pasta inteira, pelo caminho com que vieram |
 | `POST /api/projects/:id/claude/continue` | Põe na fila o passo seguinte do site: continuar, criticar ou refinar — **gasta** |
 | `POST /api/projects/:id/claude/approve` | Aprova a direção e segue — **gasta** |
 | `POST /api/projects/:id/claude/route` | Escolhe outra rota criativa (`rota`: o número dela) e segue para a direção ser refeita — **gasta** |
@@ -1609,9 +1671,16 @@ Um site feito no Lovable (ou vinculado de fora) que já mora num repositório do
 
 **Quando a aba aparece:** o site mais recente do projeto tem repositório (`devArea.repoFullName` ou `repoFullName`) e não é do motor Claude (esse tem os ajustes dele, na aba Claude). É preciso o token do GitHub configurado. Pedir um ajuste pede as permissões `gerar` (gasta a assinatura) e `publicar` (o resultado vai ao GitHub e à área de aprovação do cliente), a trava "Liberar o uso do Claude" ligada e a confirmação de gasto (`confirm: true`).
 
+**Site estático (sem `package.json`, como uma cópia fiel):** o painel não roda `npm` no clone, porque ele subiria até o `package.json` de `server/` e instalaria por cima das dependências do painel. Sem instalação e sem build, da conferência ficam os arquivos intocáveis e as credenciais, e nada testa o resultado antes do envio: o log e o pedido ao Claude dizem isso. O que iria para `public/` (anexos para usar no site, arquivos do projeto citados) fica na raiz do repositório, que é o que se publica. Sem `package.json` e sem `index.html`, o ajuste falha antes de chamar o Claude.
+
+**Arquivos do projeto** (`server/src/engines/claude/project-files.js`). O anexo do pedido vale para aquele pedido só; os arquivos do projeto ficam para todos os ajustes seguintes, do motor e da edição livre. A tela de ajuste tem o bloco "Arquivos do projeto": envio de arquivos soltos ou de uma pasta inteira (com as subpastas), pelos botões ou arrastando. Moram em `<dados>/joinvixable/arquivos-do-projeto/<projeto>/` (`indice.json` e `arquivos/`, com nomes de disco), com o projeto e não com o site: sobrevivem a um site gerado de novo ou a outro repositório vinculado. Até 400 arquivos e 500 MB por projeto. A cada ajuste, a cópia vai para onde o agente lê e a lista entra no pedido, com os que chegaram desde o último ajuste marcados como novos (depois do ajuste, deixam de ser):
+
+- **motor**: ao pedir o ajuste, o painel copia para `projects/<slug>/.session/arquivos-do-projeto/` e grava a lista em `.session/arquivos-do-projeto.json`; a mensagem da etapa lista os arquivos logo depois do pedido, e o agente põe no site o que o pedido pede com a ferramenta `use_project_file` (imagem conferida em `public/img/`, o resto em `public/arquivos/`; texto não vai como arquivo).
+- **edição livre**: na etapa preparar, a cópia vai para `.painel-arquivos/` do clone (ignorada pelo Git, como `.painel-anexos/`). O agente não copia arquivo: escreve no código o caminho público `/arquivos-do-projeto/<caminho>`, e na etapa conferir o painel copia para `public/arquivos-do-projeto/` cada arquivo citado assim nos arquivos alterados, antes do build e do commit.
+
 **Como um ajuste roda** (`server/src/engines/claude/edicao/`), como um pedido `edicao` na mesma fila do Claude, na cota dos ajustes, e nunca dois no mesmo repositório:
 
-1. **preparar** — o painel mantém um clone do repositório em `<dados>/joinvixable/edicao-<dono>--<nome>/` e o alinha com a última versão do branch principal (o que o Lovable sincroniza): `fetch`, `reset --hard`, `clean` (as dependências ficam). Instala as dependências quando o `package.json` ou a trava mudaram (`npm ci --ignore-scripts`; nenhum script do repositório roda só por instalar). As imagens do pedido entram em `.painel-anexos/` (ignorada pelo Git) ou, as de usar no site, em `public/img/ajustes/`.
+1. **preparar** — o painel mantém um clone do repositório em `<dados>/joinvixable/edicao-<dono>--<nome>/` e o alinha com a última versão do branch principal (o que o Lovable sincroniza): `fetch`, `reset --hard`, `clean` (as dependências ficam). Instala as dependências quando o `package.json` ou a trava mudaram (`npm ci --ignore-scripts`, ou `npm install --no-package-lock` quando o site só tem a trava do Bun; nenhum script do repositório roda só por instalar). Se o npm se perde nas dependências pares (`ERESOLVE`, ou a quebra interna "reading 'edgesOut'" do npm 11, vista nas pares opcionais do `vitest` 4.1.11), a instalação é repetida uma vez com `--legacy-peer-deps`; o build que vem depois confere o resultado. Os arquivos do pedido entram em `.painel-anexos/` (ignorada pelo Git) ou, os de usar no site, em `public/img/ajustes/` (imagem) ou `public/arquivos/ajustes/` (o resto).
 2. **editar** — o `claude -p` roda dentro do clone, com o contrato da edição livre (`edicao/contrato.js`): lê e edita qualquer arquivo do clone e roda `npm run build`/`npm run lint`; não roda `git`, não instala pacote, não apaga nem move pelo shell, e não toca em `package.json`, travas de dependência, configuração do gerenciador de pacotes (`.npmrc`, `.yarnrc`, `bunfig.toml`, `.pnpmfile.cjs`), `vite.config`, `.github/` e `.env`. Nada fora do clone é legível (o banco, o motor, os outros clones, os segredos do painel). As regras do ajuste vão no prompt de sistema; o pedido leva de onde o ajuste parte (quem fez a última alteração) e a memória dos ajustes anteriores. As guardas de sempre valem: login da assinatura (nunca chave de API), sem MCP, sem plugin, sem ferramenta fora do contrato, log filtrado. O contrato da edição nega pelo menos os comandos de shell e as leituras que o do motor nega, tem as mesmas variáveis de ambiente e o mesmo modelo padrão; `edicao/contrato.test.js` compara os dois quando o pacote do motor está na pasta.
 3. **conferir** — o painel confere o que mudou: nada do que é intocável, nenhum import fora do `package.json` (quebraria no GitHub), nenhuma credencial no código, e `npm run build` passando. Sem alteração, o ajuste termina como "sem mudança".
 4. **enviar** — um commit normal, com o autor "Claude (Painel Sites Express)" e a marca `Ajuste-Painel: <id>` no fim da mensagem. Se o GitHub andou durante o ajuste (alguém editou no Lovable), o commit vai para cima do que chegou (rebase só local; o histórico do GitHub nunca é reescrito — o Lovable perderia o que não estava lá) e o build é conferido de novo; mexendo nas mesmas linhas, é **conflito** e nada é enviado. O push publica a área de aprovação sozinho (o workflow dela roda a cada push), e o painel passa a acompanhá-la.
@@ -1629,7 +1698,8 @@ O token do GitHub vai em cada comando que fala com o GitHub, por variável de am
 | `GET /api/projects/:id/edits` | A aba: se o projeto pode, o repositório, a última versão já lida, o pedido em andamento e a memória. Não fala com o GitHub |
 | `GET /api/projects/:id/edits/version` | Alinha o clone com o GitHub e devolve a última versão e as alterações recentes, com quem fez cada uma |
 | `POST /api/projects/:id/edits` | Pede um ajuste — **gasta**, exige `gerar`, `publicar` e `confirm: true` |
-| `PUT /api/projects/:id/edits/attachments?name=&draft=` | Sobe uma imagem para o próximo pedido (corpo cru, até 8 MB) |
+| `POST /api/projects/:id/edits/:editId/retry` | Roda de novo um ajuste não enviado (falhou, conflito, cancelado, interrompido), com o mesmo pedido e os mesmos anexos, num ajuste novo com `retryOf` apontando para ele — **gasta**, mesmas exigências do pedido |
+| `PUT /api/projects/:id/edits/attachments?name=&draft=` | Sobe um arquivo para o próximo pedido (mesmos tipos e limites do ajuste do motor) |
 | `DELETE /api/projects/:id/edits/attachments?draft=&file=` | Tira uma imagem do rascunho |
 | `GET /api/projects/:id/edits/:editId/log` | O log de um ajuste, refeito do stream guardado |
 
@@ -1746,6 +1816,138 @@ novo sozinho, pelo push.
 > repositories", o repositório recém-criado ficaria fora do alcance do próprio token.
 > Sem isso o GitHub responde 403 e o diálogo diz o que falta. Quem preferir não dar
 > essa permissão cria o repositório vazio no GitHub e usa **Vincular site existente**.
+
+### Cópia fiel de um site
+
+Para o cliente que precisa, na plataforma, de um site igual ao que já tem. O motor
+Claude cria um design próprio por definição, mesmo com um briefing pedindo "idêntico";
+a cópia não passa por IA nenhuma. **Novo projeto → Cópia fiel**, ou **Copiar um site
+existente** no menu de um projeto do painel. Há dois caminhos:
+
+- **Pelo endereço.** Só a URL. O painel abre o site no Chrome (ou Edge) da máquina,
+  percorre as páginas e grava o que o servidor respondeu, em `site/`;
+- **Pelos arquivos.** A pasta ou o `.zip` com o `index.html` ou o `package.json` na raiz.
+  Com o endereço do original (opcional), o painel compara os dois. WordPress em
+  arquivos (PHP, sem banco) é recusado com a indicação da cópia pelo endereço: a
+  publicação é de páginas prontas, e o `wp-config.php` nunca vai ao repositório.
+
+A cópia termina na mesma pasta `site/` do envio comum: daí em diante é **Enviar ao
+GitHub**, prévia, cliente e domínio. Copiar de novo substitui a pasta quando termina;
+até lá, cancelar ou falhar não muda nada no projeto. O painel copia um site de cada vez.
+
+**Como a captura funciona** (`server/src/copia/captura.js`). O HTML gravado é o que o
+servidor entregou, e não a página montada: os scripts continuam rodando, com animação,
+menu e galeria. Em três etapas:
+
+1. *Páginas*: a partir do endereço, do sitemap e dos links. Em cada uma o navegador
+   rola até o fim, com pausa em cada tela, e aciona o que só carrega com interação
+   (submenu, galeria, abas). As primeiras 8 também abrem como celular;
+2. *Completar*: a leitura do HTML, do CSS e dos scripts traz o que o navegador não chegou
+   a pedir (`srcset`, `:hover`, fontes de outros pesos, documentos, `og:image`);
+3. *Montar*: mantém os caminhos do original e troca os endereços por relativos, com o
+   `parse5` indicando a posição de cada atributo. Só esses trechos mudam: o resto
+   continua igual byte a byte, em qualquer charset. Relativo porque o mesmo arquivo
+   responde numa pasta da área de aprovação e na raiz do domínio.
+
+Ficam de fora: `wp-admin`, login, carrinho, feeds e busca. `canonical`, `og:url` e JSON-LD
+mantêm o endereço oficial. Imagem, fonte e CSS de outros domínios vêm para dentro do
+site, em `_externo/<host>/`; script de serviço (chat, medição, reCAPTCHA) continua vindo
+da origem dele. Os tetos: 300 páginas, 2.900 arquivos, 480 MB no total e 50 MB por arquivo;
+o que passa é dito no resultado.
+
+**A prova** (`server/src/copia/verificacao.js`). Original e cópia abrem no mesmo navegador,
+no computador (1440 px) e no celular (390 px), e as telas inteiras são comparadas pixel a
+pixel, com a pior tela como nota. Até 10 páginas por cópia. Para o número valer:
+
+- todo pedido da cópia ao site original é barrado e anotado: o que depende do servidor
+  antigo aparece aqui, e não no dia em que ele sair do ar;
+- o original é fotografado duas vezes, e o que muda sozinho entre as duas (carrossel,
+  vídeo) sai da conta;
+- arquivo que a cópia pede e não tem e erro de script que só ela dá impedem o selo de
+  igual, ainda que a tela bata. O selo exige 99,99% ou mais: a nota é sobre a página
+  inteira, e uma logo faltando numa página longa ainda daria 99,95%.
+
+A entrada também é aberta dentro de uma subpasta, como na área de aprovação. A tela do
+resultado mostra as duas versões lado a lado, com as diferenças em vermelho.
+
+**O que a cópia não leva.** A medida é da tela. O que dependia do servidor antigo continua
+aparecendo, mas não funciona numa hospedagem de páginas prontas: **formulário de contato
+que enviava para o próprio site**, busca, login, carrinho e comentários. O resultado lista
+cada formulário assim, e é preciso definir para onde eles enviam antes de publicar. Se o
+site for para outro domínio, `canonical`, `og:url` e JSON-LD continuam citando o antigo.
+
+**A assinatura Joinvix.** Por padrão, a cópia sai sem a faixa do build
+(`ensure-joinvix-signature.sh`), que quebraria o "igual". A opção **Acrescentar a assinatura
+Joinvix** liga a faixa de novo. Sem mexer nos workflows de ninguém: no envio ao GitHub, cada
+página recebe um comentário com as palavras que fazem o passo pular a página
+(`copia/assinatura.js`, testado contra o script de verdade). No site com build, só o
+`index.html` da raiz é marcado; um gerador que descarte o comentário leva a faixa.
+
+**Segurança.** O endereço vem de quem usa o painel, e o painel roda dentro da rede da
+empresa. Por isso `copia/rede.js` só deixa sair o que aponta para a internet, conferido a
+cada redirecionamento e no endereço resolvido na conexão: nem `192.168.0.1` nem um site que
+redirecione para esta máquina. No navegador a conferência é por nome, a cada pedido, e o
+pedido que não seja GET é barrado: nenhum formulário é enviado. O que vem da rede nunca
+ganha extensão que a hospedagem executaria (`.php` vira um arquivo do tipo que ele
+respondeu), nem nome que mude o build (`package.json`, `.github` e afins).
+
+O site que tem proteção contra robôs (Cloudflare e afins) é recusado com essa explicação:
+o painel não a contorna, e o caminho nesse caso é o dos arquivos.
+
+**Site em React (Lovable e afins).** A cópia traz as rotas e os pedaços de script que elas
+carregam, e no domínio definitivo funciona como o original. Na área de aprovação pode não
+abrir: o site olha o próprio endereço, e a pasta da prévia não é uma rota dele. O resultado
+avisa ("A prévia pode não abrir igual"). Quem tem o código desse site deve usar o caminho
+dos arquivos, em que o build da área ajusta a base.
+
+### Conteúdo de um site (para um site novo)
+
+Para o cliente que já tem um site no ar e quer um novo, com outro design, aproveitando o
+que o antigo diz e mostra. Ao contrário da cópia fiel, aqui não interessa como o site é
+feito: o painel guarda textos, imagens, páginas e documentos como **material do
+projeto**, e o motor Claude cria o site novo a partir deles. **Novo projeto → Site novo
+com o conteúdo de outro**, ou **Extrair o conteúdo de um site** no menu de qualquer
+projeto do painel (de site ou só de arquivos).
+
+O resultado vai para a pasta `conteudo-do-site/` do projeto:
+
+| Arquivo | O que tem |
+| --- | --- |
+| `LEIA-PRIMEIRO.md` | O que é o material e como usar (no topo), a lista de páginas, o menu, contatos e redes, cores, fontes e logo do site antigo, e o que ficou de fora |
+| `paginas/NN-<nome>.md` | O texto de cada página, na ordem em que aparece: títulos, parágrafos, listas, botões com o destino, formulários (campos e botão), tabelas, vídeos e mapas incorporados, e as fotos no lugar onde estavam |
+| `comum.md` | Menu, cabeçalho, rodapé e os trechos que se repetem em quase toda página, guardados uma vez só |
+| `imagens.md` | Cada imagem com o texto alternativo, o tamanho e onde aparecia |
+| `imagens/` | As fotos, na maior versão que o site oferece, no formato de nome das fotos do motor; a logo como `logo-*` e o ícone como `icone-do-site` |
+| `documentos/` | Os PDFs e planilhas que o site oferece para baixar |
+
+Como é material comum, o briefing e a geração do Claude já trazem tudo marcado. Extrair de
+novo substitui a pasta inteira quando termina; até lá, cancelar ou falhar não muda nada. O
+painel lê um site de cada vez.
+
+**Como a leitura funciona** (`server/src/extracao/`). O Chrome abre cada página, rola até o
+fim para as fotos preguiçosas carregarem e lê a página já montada, em blocos
+(`no-navegador.js`): o texto de um site moderno só existe depois dos scripts. A ordem das
+páginas é a entrada, depois o menu, depois os links de cada página e por último o sitemap.
+O texto escondido entra (resposta de acordeão, aba fechada); o aviso de cookies, o slide
+duplicado do carrossel e o texto só para leitor de tela, não. Cada bloco leva a região de
+onde veio, e `regras.js` separa o que é da página do que é do site: cabeçalho e rodapé vão
+para o `comum.md`, assim como o bloco que aparece em 60% das páginas ou mais (com três
+páginas no mínimo). As versões de tamanho de uma foto (`-300x200`, `-scaled`, `@2x`, o
+otimizador do Next) contam como uma só, e a escolhida é a maior. O formato vem dos bytes,
+não do `Content-Type`; imagens abaixo de 64 px que não sejam logo nem ícone ficam de fora.
+Os nomes das fotos já saem no formato do motor, então o caminho citado no Markdown continua
+valendo depois da cópia para a pasta de trabalho.
+
+Os tetos cabem no material do motor (300 arquivos, 500 MB) com folga: 80 páginas, 180
+imagens (as maiores e as do conteúdo primeiro, a logo sempre), 15 documentos, 15 MB por
+imagem, 20 MB por documento e 400 MB no total. O que passa é dito no resultado e no
+`LEIA-PRIMEIRO.md`. Vídeo não é baixado: a página diz onde estava e o endereço.
+
+**Segurança.** A mesma da cópia fiel: a rede passa por `copia/rede.js` (só endereços da
+internet, conferidos a cada redirecionamento), o navegador barra todo pedido que não seja
+GET e não carrega medição nem anúncio. Nenhum formulário é enviado. O que vem do site só
+vira texto e nome de arquivo depois de limpo; nunca vira `.html`, então a pasta não é
+confundida com um site pronto para enviar ao GitHub.
 
 ## Área de desenvolvimento (link de aprovação)
 
