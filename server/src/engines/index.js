@@ -18,11 +18,12 @@ import { servicoClaude } from "./claude/service.js";
 
 /**
  * O motor que a tela de geração traz marcado. Cada geração escolhe o seu; o
- * `.env` só diz qual vem pré-selecionado.
+ * `.env` só diz qual vem pré-selecionado. O Lovable foi descontinuado: o
+ * Claude vem marcado sempre, a não ser que o `.env` peça o Lovable por nome.
  */
 export function activeEngineId() {
   const escolhido = (process.env.GENERATION_ENGINE ?? "").trim();
-  return escolhido === "claude" ? "claude" : "lovable";
+  return escolhido === "lovable" ? "lovable" : "claude";
 }
 
 /** @returns {Promise<EngineStatus[]>} */

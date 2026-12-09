@@ -197,6 +197,18 @@ export function criarMotor({ dirMotor, ambiente, log = (linha) => console.error(
      * @param {string} slug @param {number} n
      */
     rota: (slug, n) => consulta(["rota", slug, String(n)]),
+    /**
+     * O site parou abaixo da nota mínima, no limite de rodadas: sobe o limite
+     * em `quantas`. Devolve o projeto, já com o refino como passo seguinte.
+     * @param {string} slug @param {number} [quantas]
+     */
+    maisRodadas: (slug, quantas = 1) => consulta(["mais-rodadas", slug, String(quantas)]),
+    /**
+     * O site parou abaixo da nota mínima e uma pessoa manda entregá-lo como
+     * está. O motor registra a entrega e com que notas ela saiu.
+     * @param {string} slug
+     */
+    aceitar: (slug) => consulta(["aceitar", slug]),
     /** @param {string} slug @param {string} [motivo] */
     abortar: (slug, motivo = "") => consulta(["abortar", slug, ...(motivo.trim() ? [motivo.trim()] : [])]),
     /** @param {string} slug @param {string} ref */

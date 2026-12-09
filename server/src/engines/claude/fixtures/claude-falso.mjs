@@ -1,6 +1,6 @@
 // Binário `claude` de mentira para os testes do motor Claude: emite eventos stream-json de exemplo e nunca
 // fala com a Anthropic. O executor chega aqui por CLAUDE_BIN.
-//   CLAUDE_FALSO_CENARIO   ok (padrão) | auth | sem-sessao | lento | teimoso | chave | mcp | plugin | ferramenta
+//   CLAUDE_FALSO_CENARIO   ok (padrão) | auth | outra-conta | deslogado | sem-status | sem-sessao | lento | teimoso | chave | mcp | plugin | ferramenta
 //                          | modo | vaza | briefing-simples | site | pipeline | cliente | briefing | briefing-ruim
 //   CLAUDE_FALSO_REGISTRO  arquivo que recebe, por chamada, uma linha JSON com os argumentos, o stdin e o ambiente visto
 //   CLAUDE_FALSO_PASTA     pasta do cliente que os cenários "cliente" e "briefing" usam
@@ -16,6 +16,7 @@
 //   edicao-nada   termina bem sem mudar arquivo nenhum
 //   edicao-quebra cria src/QUEBRA, que faz o build do repositório de teste falhar
 //   edicao-import importa em src/App.tsx um pacote que o package.json não tem
+//   edicao-arquivo põe em src/App.tsx a foto da fachada que está nos arquivos do projeto (falha se ela não estiver no clone)
 //   CLAUDE_FALSO_PRONTO    arquivo que o cenário cria assim que começa
 //   CLAUDE_FALSO_SINAL     arquivo que o cenário espera existir antes de editar (o teste mexe no "GitHub" no meio)
 import { spawnSync } from 'node:child_process'
@@ -26,6 +27,17 @@ const args = process.argv.slice(2)
 if (args.includes('--version')) {
   console.log('0.0.0 (claude falso)')
   process.exit(0)
+}
+// `claude auth status --json`: a conta em que o claude entraria. O executor pergunta antes de toda execução.
+if (args[0] === 'auth') {
+  const cenarioDaConta = process.env.CLAUDE_FALSO_CENARIO ?? 'ok'
+  const status = cenarioDaConta === 'deslogado'
+    ? { loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' }
+    : cenarioDaConta === 'sem-status'
+      ? null
+      : { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: cenarioDaConta === 'outra-conta' ? 'outra@exemplo.com' : 'Info@Joinvix.com.br', subscriptionType: 'max' }
+  if (status) console.log(JSON.stringify(status, null, 2))
+  process.exit(status?.loggedIn ? 0 : 1)
 }
 
 const cenario = process.env.CLAUDE_FALSO_CENARIO ?? 'ok'
@@ -50,6 +62,9 @@ if (process.env.CLAUDE_FALSO_REGISTRO) {
     painel: process.env.JOINVIXABLE_PAINEL ?? null,
     trabalho: process.env.JOINVIXABLE_TRABALHO ?? null,
     atual: process.env.JOINVIXABLE_ATUAL ?? null,
+    // O projeto que já estava anotado quando o claude começou.
+    projetoAtual: process.env.JOINVIXABLE_ATUAL && existsSync(process.env.JOINVIXABLE_ATUAL) ? readFileSync(process.env.JOINVIXABLE_ATUAL, 'utf8') : null,
+    segundoPlano: process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS ?? null,
     // O que as Configurações do painel dizem do pipeline: só chega o que está preenchido.
     pipeline: {
       rodadas: process.env.JOINVIXABLE_RODADAS ?? null,
@@ -114,6 +129,13 @@ if (cenario.startsWith('edicao')) {
   const app = join(process.cwd(), 'src', 'App.tsx')
   if (cenario === 'edicao') writeFileSync(app, readFileSync(app, 'utf8').replace('Bem-vindo', 'Bem-vindo à Aurora'))
   if (cenario === 'edicao-quebra') writeFileSync(join(process.cwd(), 'src', 'QUEBRA'), 'o build do repositório de teste falha com este arquivo')
+  if (cenario === 'edicao-arquivo') {
+    if (!existsSync(join(process.cwd(), '.painel-arquivos', 'fotos-novas', 'fachada.png'))) {
+      process.stderr.write('a foto dos arquivos do projeto não está no clone\n')
+      process.exit(1)
+    }
+    writeFileSync(app, `${readFileSync(app, 'utf8')}export const Fachada = () => <img src="/arquivos-do-projeto/fotos-novas/fachada.png" alt="" />;\n`)
+  }
   if (cenario === 'edicao-import') writeFileSync(app, `import confete from "pacote-que-nao-existe";\n${readFileSync(app, 'utf8')}`)
   const resumo = cenario === 'edicao-nada' ? 'O site já faz o que o pedido descreve: nada a mudar.' : 'Título da página inicial trocado em src/App.tsx.'
   await escrever([

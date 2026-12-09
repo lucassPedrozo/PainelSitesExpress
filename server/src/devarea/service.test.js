@@ -6,8 +6,10 @@ import {
   devAreaTarget,
   findRepoForGeneration,
   findRepoRefreshingName,
+  folderMismatchDetail,
   joinsAutomatically,
   latestDevRun,
+  newestDevRun,
   pickDevAreaSlug,
   probeDevArea,
 } from "./service.js";
@@ -152,6 +154,48 @@ describe("latestDevRun e devAreaStateOf", () => {
     assert.equal(devAreaStateOf({ ...sucesso, status: "failure" }, "abc"), "failed");
     assert.equal(devAreaStateOf({ ...sucesso, status: "pending" }, "abc"), "publishing");
     assert.equal(devAreaStateOf(null, null), "publishing");
+  });
+
+  it("execução que a pasta já passou não deixa o projeto publicando", () => {
+    const velha = { at: "x", status: /** @type {const} */ ("success"), runUrl: "u", sha: "f03ac5d" };
+    assert.equal(devAreaStateOf(velha, "b43ad41", "f03ac5d"), "live");
+    assert.equal(devAreaStateOf(velha, "b43ad41", "outro"), "publishing");
+    assert.equal(devAreaStateOf({ ...velha, sha: null }, "b43ad41", null), "publishing");
+  });
+});
+
+describe("newestDevRun", () => {
+  const guardada = {
+    at: "2026-11-09T11:44:21Z",
+    status: /** @type {const} */ ("success"),
+    runUrl: "https://github.com/o/r/actions/runs/42611391941",
+    sha: "b43ad41",
+  };
+  const listada = { ...guardada, at: "2026-11-02T17:12:36Z", runUrl: "https://github.com/o/r/actions/runs/41488960513", sha: "f03ac5d" };
+
+  it("o GitHub apagou a execução guardada: não volta para uma mais velha", () => {
+    assert.equal(newestDevRun(listada, guardada), guardada);
+    assert.equal(newestDevRun(null, guardada), guardada);
+  });
+
+  it("uma execução nova na listagem vale", () => {
+    const nova = { ...guardada, at: "2026-11-20T10:00:00Z", status: /** @type {const} */ ("pending"), sha: "c0ffee1" };
+    assert.equal(newestDevRun(nova, guardada), nova);
+  });
+
+  it("a pendente sem execução, que o painel marcou ao publicar, espera a listagem", () => {
+    const marcada = { at: "2026-11-20T10:00:00Z", status: /** @type {const} */ ("pending"), runUrl: null, sha: null };
+    assert.equal(newestDevRun(listada, marcada), listada);
+    assert.equal(newestDevRun(null, marcada), null);
+  });
+});
+
+describe("folderMismatchDetail", () => {
+  it("só fala em versão anterior quando a pasta está mesmo atrás", () => {
+    assert.equal(folderMismatchDetail("behind", "abc1234def"), "A pasta ainda mostra a versão anterior do site.");
+    assert.equal(folderMismatchDetail("diverged", "abc1234def"), "A pasta mostra outra versão do site (commit abc1234).");
+    assert.equal(folderMismatchDetail(null, "abc1234def"), "A pasta mostra outra versão do site (commit abc1234).");
+    assert.equal(folderMismatchDetail(null, null), "A pasta não diz qual versão do site tem.");
   });
 });
 

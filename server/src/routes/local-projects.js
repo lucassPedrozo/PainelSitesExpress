@@ -13,6 +13,7 @@ import { kindOf, previewKindOf } from "../drive.js";
 import { httpError, publicMessageOf, statusOf } from "../http.js";
 import { EXTERNAL_PREFIX } from "../../../shared/external-site.js";
 import { findSiteSources, openSiteSource } from "../local/site-source.js";
+import { markProjectOpened } from "../store/project-opens.js";
 import {
   cleanRelativePath,
   listChildren,
@@ -31,7 +32,10 @@ import {
   safeInlineContentType,
 } from "../security/embedded-asset.js";
 import { requirePermission } from "../security/permissions.js";
+import { semAssinatura } from "../copia/assinatura.js";
+import { cancelarCopia, copiarPorArquivos, copiarPorEndereco, detalheDaCopia } from "../copia/servico.js";
 import { sitesDoMotorNoProjeto } from "../engines/claude/adopt.js";
+import { cancelarExtracao, detalheDaExtracao, extrairPorEndereco } from "../extracao/servico.js";
 import {
   linkGeneration,
   listGenerations,
@@ -134,6 +138,8 @@ localProjectsRouter.post("/projects", requirePermission("organizar"), async (req
     kind: req.body?.kind ?? "site",
     by: req.identity?.name ?? null,
   });
+  // Quem criou já sabe dele: não chega à lista como novo.
+  await markProjectOpened(project.id, { by: req.identity?.name ?? null });
   res.status(201).json({ project });
 });
 
@@ -144,6 +150,8 @@ localProjectsRouter.post("/projects", requirePermission("organizar"), async (req
 localProjectsRouter.delete("/projects/:id", requirePermission("organizar"), async (req, res, next) => {
   const id = String(req.params.id);
   if (!isLocalProjectId(id)) return next();
+  cancelarCopia(id);
+  cancelarExtracao(id);
   await deleteLocalProject(id);
   await removeProjectFiles(id);
   touched(id);
@@ -337,6 +345,71 @@ localProjectsRouter.get("/files/:id/archive/:index", async (req, res, next) => {
 });
 
 /* ------------------------------------------------------------------ *
+ * A cópia fiel de um site
+ * ------------------------------------------------------------------ */
+
+localProjectsRouter.get("/projects/:id/copy", localProject, async (req, res) => {
+  res.json({ copy: detalheDaCopia(req.localProject) });
+});
+
+/**
+ * Começa a cópia e responde na hora: o trabalho leva minutos e a tela acompanha
+ * pelo GET. Por endereço, o painel captura o site; por arquivos, o site já está
+ * no projeto, e o endereço (opcional) é só o original para comparar.
+ */
+localProjectsRouter.post("/projects/:id/copy", requirePermission("organizar"), localProject, async (req, res) => {
+  const projectId = String(req.params.id);
+  if ((req.localProject.kind ?? "site") !== "site") {
+    throw httpError(409, "Este projeto é só de arquivos. Crie um projeto de site para copiar um site.");
+  }
+  const body = req.body ?? {};
+  const pedido = { signature: body.signature === true, by: req.identity?.name ?? null };
+  const aoTerminar = () => touched(projectId);
+  if (body.origin === "files") {
+    await copiarPorArquivos(
+      req.localProject,
+      { ...pedido, url: body.url || undefined, sourcePath: cleanRelativePath(body.sourcePath) },
+      aoTerminar,
+    );
+  } else {
+    await copiarPorEndereco(req.localProject, { ...pedido, url: body.url }, aoTerminar);
+  }
+  res.status(202).json({ copy: detalheDaCopia(await requireLocalProject(projectId)) });
+});
+
+localProjectsRouter.delete("/projects/:id/copy", requirePermission("organizar"), localProject, async (req, res) => {
+  cancelarCopia(String(req.params.id));
+  res.status(204).end();
+});
+
+/* ------------------------------------------------------------------ *
+ * O conteúdo de um site, para servir de material a um site novo
+ * ------------------------------------------------------------------ */
+
+localProjectsRouter.get("/projects/:id/extraction", localProject, async (req, res) => {
+  res.json({ extraction: detalheDaExtracao(req.localProject) });
+});
+
+/**
+ * Começa a extração e responde na hora: o trabalho leva minutos e a tela
+ * acompanha pelo GET. O resultado vai para a pasta `conteudo-do-site/` do projeto.
+ */
+localProjectsRouter.post("/projects/:id/extraction", requirePermission("organizar"), localProject, async (req, res) => {
+  const projectId = String(req.params.id);
+  await extrairPorEndereco(
+    req.localProject,
+    { url: req.body?.url, by: req.identity?.name ?? null },
+    () => touched(projectId),
+  );
+  res.status(202).json({ extraction: detalheDaExtracao(await requireLocalProject(projectId)) });
+});
+
+localProjectsRouter.delete("/projects/:id/extraction", requirePermission("organizar"), localProject, async (req, res) => {
+  cancelarExtracao(String(req.params.id));
+  res.status(204).end();
+});
+
+/* ------------------------------------------------------------------ *
  * O site do projeto no GitHub
  * ------------------------------------------------------------------ */
 
@@ -353,8 +426,13 @@ async function siteOf(projectId) {
  */
 localProjectsRouter.get("/projects/:id/site-sources", localProject, async (req, res) => {
   const { repoFullName } = await siteOf(req.params.id);
+  const sources = await findSiteSources(req.params.id);
+  // Numa cópia, a origem é a pasta dela: `sobre/index.html` é uma página do site,
+  // e não outro site a oferecer.
+  const copia = req.localProject.copy?.state === "done" ? req.localProject.copy : null;
+  const daCopia = copia ? sources.filter((source) => source.path === (copia.sourcePath ?? "site")) : [];
   res.json({
-    sources: await findSiteSources(req.params.id),
+    sources: daCopia.length ? daCopia : sources,
     // Há um site do motor entre os arquivos: o caminho dele é a aba Claude.
     engineSite: (await sitesDoMotorNoProjeto(req.params.id)).length > 0,
     repoFullName,
@@ -449,13 +527,15 @@ localProjectsRouter.post("/projects/:id/repository", localProject, async (req, r
 
     const [owner, name] = repo.full_name.split("/");
     const branch = repo.default_branch || "main";
+    // A cópia fiel vai como o original, salvo se alguém pediu a assinatura.
+    const copia = req.localProject.copy;
     const commit = await commitSite({
       config: githubConfig(),
       owner,
       repo: name,
       branch,
       message: created ? "Site enviado pelo painel Sites Express" : "Atualizar o site pelo painel Sites Express",
-      files: source.files,
+      files: copia && !copia.signature ? semAssinatura(source.files, source.kind) : source.files,
     });
 
     // O push publica sozinho onde o workflow já está; o painel só precisa

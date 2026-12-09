@@ -1,12 +1,14 @@
-import { appendFileSync, mkdirSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { ADJUST_ATTACHMENT_EXTENSIONS } from "../../../../../shared/claude-options.js";
 import { writeFileAtomic } from "../../../atomic-write.js";
 import { configuracoesDoAgente, ESFORCOS, montarComando } from "../command.js";
 import { ambienteDoFilho } from "../environment.js";
+import { espelharArquivos, marcarEntregues } from "../project-files.js";
 import { conferirSaida } from "../publish.js";
 import { CONTRATO_DA_EDICAO, ESFORCO_PADRAO, INTOCAVEIS, MODELO_PADRAO, montarPedido, REGRAS_DA_EDICAO } from "./contrato.js";
-import { ConflitoNoRepositorio, PASTA_DE_ANEXOS } from "./git.js";
+import { ConflitoNoRepositorio, PASTA_DE_ANEXOS, PASTA_DO_PROJETO } from "./git.js";
 import { AUTOR_DO_AJUSTE, commitParaATela, MARCA_DO_AJUSTE, ultimaAlteracao } from "./origem.js";
 
 /**
@@ -16,14 +18,19 @@ import { AUTOR_DO_AJUSTE, commitParaATela, MARCA_DO_AJUSTE, ultimaAlteracao } fr
  *
  * 1. **preparar** — o clone fica igual à última versão do branch no GitHub
  *    (o que o Lovable sincroniza), as dependências são instaladas quando
- *    mudaram e as imagens do pedido entram no clone;
+ *    mudaram e os anexos do pedido e os arquivos do projeto entram no clone;
  * 2. **editar** — o `claude -p` roda dentro do clone, com o contrato da
  *    edição livre, e o pedido leva a memória dos ajustes anteriores;
- * 3. **conferir** — o painel olha o que mudou: nada fora do permitido, nenhum
+ * 3. **conferir** — o painel copia para `public/` os arquivos do projeto
+ *    que o código passou a citar e olha o que mudou: nada fora do permitido, nenhum
  *    import fora do `package.json`, nenhuma credencial, e o build passando;
  * 4. **enviar** — um commit normal, com a marca do ajuste, junto do que
  *    chegou ao GitHub enquanto o Claude trabalhava (sem reescrever o
  *    histórico), e o envio. O push publica a área de aprovação sozinho.
+ *
+ * Num site estático (sem `package.json`, como uma cópia fiel) não há
+ * dependências nem build: da conferência fica o que mudou e as credenciais, e
+ * o que iria para `public/` fica na raiz do repositório, que é o publicado.
  *
  * Tudo o que esta execução escreve na tela passa pelo mesmo filtro das do
  * motor: caminhos desta máquina viram rótulos e segredos somem.
@@ -44,6 +51,15 @@ export const pastaDoRepositorio = (/** @type {string} */ repo) => `edicao-${repo
 
 const cortar = (texto, n) => (texto.length > n ? `${texto.slice(0, n)}…` : texto);
 
+const EXTENSOES_DE_IMAGEM = ADJUST_ATTACHMENT_EXTENSIONS.imagem;
+
+/** Onde os arquivos do projeto usados no site ficam no repositório. */
+const PUBLICO_DO_PROJETO = "public/arquivos-do-projeto";
+const PUBLICO_DO_PROJETO_ESTATICO = "arquivos-do-projeto";
+/** O que o painel lê procurando os arquivos do projeto citados. */
+const DE_CODIGO = /\.(m?[jt]sx?|css|scss|html?|json|mdx?|svg)$/i;
+const MAX_BYTES_LIDOS = 2 * 1024 * 1024;
+
 /**
  * @param {{
  *   executor: import("../executor.js").Executor,
@@ -55,12 +71,14 @@ const cortar = (texto, n) => (texto.length > n ? `${texto.slice(0, n)}…` : tex
  *   ambienteBase?: () => NodeJS.ProcessEnv,
  *   ambienteExtra?: () => Record<string, string | null | undefined>,
  *   dirDosAnexos: (repo: string) => string,
+ *   dirDosArquivosDoProjeto?: (projectId: string) => string,
  * }} dependencias
  *   `protegidosPara`: o que o agente não lê, com o clone como pasta de trabalho.
  *   `escolhas`: o modelo e o esforço das Configurações e o executável do claude.
  *   `dirDosAnexos`: onde ficam os rascunhos de imagem dos pedidos deste repositório.
+ *   `dirDosArquivosDoProjeto`: onde ficam os arquivos do projeto; sem ela, o ajuste não os recebe.
  */
-export function criarEdicaoLivre({ executor, caminhos, git, protegidosPara, segredosNomeados, escolhas, ambienteBase = () => process.env, ambienteExtra = () => ({}), dirDosAnexos }) {
+export function criarEdicaoLivre({ executor, caminhos, git, protegidosPara, segredosNomeados, escolhas, ambienteBase = () => process.env, ambienteExtra = () => ({}), dirDosAnexos, dirDosArquivosDoProjeto }) {
   const dirDoClone = (repo) => path.join(caminhos.dados, pastaDoRepositorio(repo));
 
   /** O filtro da tela desta execução: o do motor, com o clone virando `<repositório>`. */
@@ -89,23 +107,64 @@ export function criarEdicaoLivre({ executor, caminhos, git, protegidosPara, segr
   }
 
   /**
-   * Põe as imagens do pedido dentro do clone: as de referência na pasta que o
-   * Git ignora, as de usar no site em `public/img/ajustes/`.
-   * @param {string} dir @param {PedidoDeEdicao} pedido
+   * Põe os arquivos do pedido dentro do clone: os de referência na pasta que o
+   * Git ignora, os de usar no site em `public/img/ajustes/` (imagem) ou
+   * `public/arquivos/ajustes/` (o resto), sem o `public/` num site estático.
+   * @param {string} dir @param {PedidoDeEdicao} pedido @param {boolean} estatico
    */
-  async function colocarAnexos(dir, pedido) {
+  async function colocarAnexos(dir, pedido, estatico) {
     const lista = pedido.anexos;
     if (!lista?.itens?.length) return [];
     const origem = path.join(dirDosAnexos(pedido.repo), ".session", "anexos", lista.pasta);
     /** @type {Array<{ nome: string, caminho: string, usar: boolean }>} */
     const colocados = [];
     for (const item of lista.itens) {
-      const destino = item.usar ? path.join("public", "img", "ajustes", item.arquivo) : path.join(PASTA_DE_ANEXOS, item.arquivo);
+      const pasta = EXTENSOES_DE_IMAGEM.includes(path.extname(item.arquivo).slice(1)) ? "img" : "arquivos";
+      const destino = item.usar ? path.join(estatico ? "" : "public", pasta, "ajustes", item.arquivo) : path.join(PASTA_DE_ANEXOS, item.arquivo);
       await fs.mkdir(path.join(dir, path.dirname(destino)), { recursive: true });
       await fs.copyFile(path.join(origem, item.arquivo), path.join(dir, destino));
       colocados.push({ nome: item.nome, caminho: destino.replace(/\\/g, "/"), usar: item.usar });
     }
     return colocados;
+  }
+
+  /**
+   * Põe a cópia dos arquivos do projeto no clone, na pasta que o Git ignora.
+   * @param {string} dir @param {PedidoDeEdicao} pedido
+   */
+  async function colocarArquivosDoProjeto(dir, pedido) {
+    if (!dirDosArquivosDoProjeto) return { arquivos: [], momento: "" };
+    return espelharArquivos({ dir: dirDosArquivosDoProjeto(pedido.projectId), destino: path.join(dir, PASTA_DO_PROJETO) });
+  }
+
+  /**
+   * Os arquivos do projeto que o código alterado cita pelo caminho público
+   * (`/arquivos-do-projeto/<caminho>`) vão para `publico`, para entrar no
+   * commit. O agente não copia arquivo: só escreve o caminho.
+   * @param {string} dir
+   * @param {Array<{ caminho: string }>} arquivos
+   * @param {string} publico a pasta dos arquivos do projeto no repositório
+   * @returns {Promise<string[]>} os caminhos copiados
+   */
+  async function usarArquivosCitados(dir, arquivos, publico) {
+    if (!arquivos.length) return [];
+    const textos = [];
+    for (const alterado of await git.alterados(dir)) {
+      if (!DE_CODIGO.test(alterado) || alterado.startsWith(`${publico}/`)) continue;
+      const info = await fs.stat(path.join(dir, alterado)).catch(() => null);
+      if (!info?.isFile() || info.size > MAX_BYTES_LIDOS) continue;
+      textos.push(await fs.readFile(path.join(dir, alterado), "utf8"));
+    }
+    /** @type {string[]} */
+    const copiados = [];
+    for (const { caminho } of arquivos) {
+      if (!textos.some((texto) => texto.includes(`arquivos-do-projeto/${caminho}`))) continue;
+      const destino = path.join(dir, publico, ...caminho.split("/"));
+      await fs.mkdir(path.dirname(destino), { recursive: true });
+      await fs.copyFile(path.join(dir, PASTA_DO_PROJETO, ...caminho.split("/")), destino);
+      copiados.push(caminho);
+    }
+    return copiados;
   }
 
   /**
@@ -215,6 +274,7 @@ export function criarEdicaoLivre({ executor, caminhos, git, protegidosPara, segr
       /** @type {string | null} */
       let resumo = null;
       let custo = null;
+      let tokens = null;
       let turnos = null;
       try {
         mkdirSync(caminhos.execucoes, { recursive: true });
@@ -234,9 +294,19 @@ export function criarEdicaoLivre({ executor, caminhos, git, protegidosPara, segr
         await deps.aoComecar({ runId: id, base, branch: pedido.branch, modelo, esforco });
         if (cancelada) throw new Cancelada();
 
+        const estatico = !git.temPacote(dir);
+        if (estatico && !existsSync(path.join(dir, "index.html"))) {
+          throw new FalhaDaEdicao("O repositório não tem package.json nem index.html na raiz: não há site para ajustar nem para publicar. O Claude não foi chamado.");
+        }
+        const publicoDoProjeto = estatico ? PUBLICO_DO_PROJETO_ESTATICO : PUBLICO_DO_PROJETO;
         const { instalou } = await git.instalar(dir);
         if (instalou) nota("Dependências do site instaladas (sem scripts de instalação).");
-        const anexos = await colocarAnexos(dir, pedido);
+        const anexos = await colocarAnexos(dir, pedido, estatico);
+        const doProjeto = await colocarArquivosDoProjeto(dir, pedido);
+        if (doProjeto.arquivos.length) {
+          const novos = doProjeto.arquivos.filter((arquivo) => arquivo.novo).length;
+          nota(`Arquivos do projeto no clone: ${doProjeto.arquivos.length}${novos ? `, ${novos === 1 ? "1 novo" : `${novos} novos`} desde o último ajuste` : ""}.`);
+        }
         if (cancelada) throw new Cancelada();
 
         // 2. O Claude, dentro do clone.
@@ -249,7 +319,14 @@ export function criarEdicaoLivre({ executor, caminhos, git, protegidosPara, segr
           configuracoes,
           `${JSON.stringify(configuracoesDoAgente({ contrato: CONTRATO_DA_EDICAO, protegidos: protegidosPara(dir) }), null, 2)}\n`,
         );
-        const entrada = montarPedido({ pedido: pedido.pedido, base, anteriores: await deps.anteriores(), anexos });
+        const entrada = montarPedido({
+          pedido: pedido.pedido,
+          base,
+          anteriores: await deps.anteriores(),
+          anexos,
+          arquivosDoProjeto: doProjeto.arquivos,
+          estatico,
+        });
         try {
           const sessao = await executor.rodarSessao({
             contrato: CONTRATO_DA_EDICAO,
@@ -280,16 +357,23 @@ export function criarEdicaoLivre({ executor, caminhos, git, protegidosPara, segr
             cancelada: () => cancelada,
           });
           custo = sessao.custoEstimadoUsd;
+          tokens = sessao.tokens;
           turnos = sessao.turnos;
           resumo = sessao.final ? cortar(filtro(sessao.final), 2000) : null;
           if (cancelada) throw new Cancelada();
           if (sessao.falha) throw new FalhaDaEdicao(sessao.falha);
+          // O Claude trabalhou com a lista: o que estava nela deixa de ser novo.
+          if (doProjeto.arquivos.length && dirDosArquivosDoProjeto) {
+            await marcarEntregues(dirDosArquivosDoProjeto(pedido.projectId), doProjeto.momento);
+          }
         } finally {
           rmSync(configuracoes, { force: true });
         }
 
         // 3. O que mudou, conferido pelo painel.
-        mudarEtapa("conferir", "Etapa conferir (o painel confere o que mudou e roda o build)");
+        mudarEtapa("conferir", estatico ? "Etapa conferir (o painel confere o que mudou; site estático, sem build)" : "Etapa conferir (o painel confere o que mudou e roda o build)");
+        const usados = await usarArquivosCitados(dir, doProjeto.arquivos, publicoDoProjeto);
+        if (usados.length) nota(`Arquivos do projeto citados no código, copiados para ${publicoDoProjeto}/: ${cortar(usados.join(", "), 400)}.`);
         arquivos = await git.alterados(dir);
         if (!arquivos.length) {
           fim = "unchanged";
@@ -313,7 +397,7 @@ export function criarEdicaoLivre({ executor, caminhos, git, protegidosPara, segr
         if (motivos.length) throw new FalhaDaEdicao(motivos.join("\n").replace("Ele construiu aqui com as dependências do motor, mas quebraria no GitHub.", "Ele quebraria o build no GitHub."));
         const build = await git.build(dir);
         if (!build.ok) throw new FalhaDaEdicao(`O build não passa com o ajuste, e nada foi enviado:\n${filtro(build.saida)}`);
-        nota(`Build aprovado. ${arquivos.length === 1 ? "1 arquivo alterado" : `${arquivos.length} arquivos alterados`}: ${cortar(arquivos.join(", "), 400)}.`);
+        nota(`${estatico ? "Site estático, sem build: o resultado não foi testado." : "Build aprovado."} ${arquivos.length === 1 ? "1 arquivo alterado" : `${arquivos.length} arquivos alterados`}: ${cortar(arquivos.join(", "), 400)}.`);
         if (cancelada) throw new Cancelada();
 
         // 4. O commit e o envio.
@@ -377,6 +461,7 @@ export function criarEdicaoLivre({ executor, caminhos, git, protegidosPara, segr
           status,
           duracao_ms: duracaoMs,
           total_cost_usd: custo,
+          tokens,
           turnos,
           mensagem: cortar(filtro(mensagem), 2000),
           etapa_aberta: null,

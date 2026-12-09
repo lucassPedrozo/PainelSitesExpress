@@ -18,6 +18,8 @@
  *   credencial pode estar no código.
  */
 
+import { PASTA_DO_PROJETO } from "./git.js";
+
 /** @type {import("../command.js").Contrato} */
 export const CONTRATO_DA_EDICAO = Object.freeze({
   ferramentas: ["Bash", "Read", "Edit", "Write", "Glob", "Grep"],
@@ -88,7 +90,15 @@ export const CONTRATO_DA_EDICAO = Object.freeze({
     "CLAUDE_CODE_USE_VERTEX",
     "CLAUDE_CODE_USE_FOUNDRY",
   ],
-  variaveis_definidas: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+  // Sem segundo plano: no claude -p, o comando que passava do tempo do Bash ia
+  // para o segundo plano, a vez acabava esperando o aviso e o processo saía no
+  // meio do trabalho. O comando roda até o fim, com o tempo do Bash maior.
+  variaveis_definidas: {
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+    BASH_DEFAULT_TIMEOUT_MS: "900000",
+    BASH_MAX_TIMEOUT_MS: "1800000",
+  },
   esforco: { criacao: "high", ajuste: "high", briefing: "high" },
   cancelamento_espera_ms: 8000,
 });
@@ -139,9 +149,13 @@ Você está dentro do repositório de um site institucional de um cliente da Joi
 - **Sem git.** O painel faz o commit e o envio depois que você terminar; você não roda git.
 - **Nada de arquivos fora do pedido**: nada de README, notas, testes ou componentes de exemplo que o pedido não pediu.
 
-## Imagens anexadas
+## Arquivos anexados
 
-Se o pedido trouxer imagens, elas estão listadas no pedido. As de **referência** ficam em \`.painel-anexos/\`: abra-as com Read para entender o pedido (uma captura do problema, um exemplo do resultado), mas não as copie para o site. As marcadas **para usar no site** já estão em \`public/\`, no caminho informado: use esse caminho.
+Se o pedido trouxer arquivos, eles estão listados no pedido. Abra com Read cada imagem, PDF ou texto antes de mexer no site; fonte, vídeo e áudio não dá para abrir, use pelo nome. Os de **referência** ficam em \`.painel-anexos/\`: servem para entender o pedido (uma captura do problema, um exemplo do resultado, um texto a aproveitar), mas não os copie para o site. Os marcados **para usar no site** já estão em \`public/\`, no caminho informado: use esse caminho (uma fonte entra por \`@font-face\`, um PDF por link, um vídeo por \`<video>\`).
+
+## Arquivos do projeto
+
+O cliente também pode ter mandado ao projeto arquivos (fotos, logos, textos, PDFs) que valem para todos os ajustes, e não só para este. Quando há, o pedido os lista, com os que chegaram desde o último ajuste marcados como novos, e eles estão em \`.painel-arquivos/\`, fora do Git. Quando o pedido falar de material que o cliente mandou ("as fotos novas", "o texto que ele enviou", "a logo nova"), procure ali antes de dizer que falta, e abra com Read cada imagem, PDF ou texto que for usar. Para pôr um deles no site, não copie nem mova o arquivo: escreva no código o caminho público \`/arquivos-do-projeto/<caminho>\`, com o mesmo \`<caminho>\` que ele tem dentro de \`.painel-arquivos/\` (por exemplo \`<img src="/arquivos-do-projeto/fotos/fachada.jpg" />\`), inteiro e num texto só, sem montar o caminho em partes. Ao terminar, o painel copia para \`public/arquivos-do-projeto/\` cada arquivo citado assim. Nunca importe nada de \`.painel-arquivos/\`.
 
 ## Antes de encerrar
 
@@ -159,10 +173,20 @@ Se o pedido trouxer imagens, elas estão listadas no pedido. As de **referência
  *   base: { origin: string, author: string, message: string, at: string } | null,
  *   anteriores: Array<{ request: string, summary: string | null, status: string, finishedAt: string | null }>,
  *   anexos: Array<{ nome: string, caminho: string, usar: boolean }>,
+ *   arquivosDoProjeto?: Array<{ caminho: string, nome: string, novo: boolean }>,
+ *   estatico?: boolean,
  * }} params
+ *   `arquivosDoProjeto`: a cópia em `.painel-arquivos/`, com os que chegaram depois do último ajuste
+ *   `estatico`: o site não tem `package.json`
  */
-export function montarPedido({ pedido, base, anteriores, anexos }) {
+export function montarPedido({ pedido, base, anteriores, anexos, arquivosDoProjeto = [], estatico = false }) {
   const partes = [`# Pedido de ajuste\n\n${pedido.trim()}`];
+
+  if (estatico) {
+    partes.push(
+      "## Este site é estático\n\nO repositório não tem `package.json`: os arquivos daqui (HTML, CSS, JS) são publicados como estão, sem build. Valem as regras de acabamento, identidade, textos e assinatura; o que elas dizem sobre React, Tailwind, `src/`, dependências e `npm run build` não se aplica. Edite os arquivos que estão aqui, não crie `package.json` nem rode `npm`. Onde as regras falam em `public/`, entenda a raiz do repositório. Ninguém testa o resultado antes do envio: diga no resumo o que depende de servidor (um formulário em PHP, por exemplo) e precisa ser experimentado depois de publicar.",
+    );
+  }
 
   if (base) {
     const quem = { lovable: "no Lovable", claude: "por você (Claude), num ajuste anterior pelo painel", person: `por ${base.author}`, panel: "pelo painel" }[base.origin] ?? "";
@@ -182,10 +206,49 @@ export function montarPedido({ pedido, base, anteriores, anexos }) {
 
   if (anexos.length) {
     partes.push(
-      `## Imagens anexadas\n\n${anexos
+      `## Arquivos anexados\n\n${anexos
         .map((anexo) => (anexo.usar ? `- ${anexo.nome}: para usar no site, já está em \`${anexo.caminho}\`` : `- ${anexo.nome}: referência, em \`${anexo.caminho}\``))
         .join("\n")}`,
     );
   }
+
+  if (arquivosDoProjeto.length) partes.push(listaDoProjeto(arquivosDoProjeto));
   return `${partes.join("\n\n")}\n`;
+}
+
+/** Quantos arquivos do projeto o pedido lista um a um; o resto vai contado, por pasta. */
+const LISTADOS = 80;
+
+/**
+ * Os arquivos do projeto no pedido: os novos primeiro, cada um com o caminho
+ * na cópia e o nome com que veio.
+ * @param {Array<{ caminho: string, nome: string, novo: boolean }>} arquivos
+ */
+function listaDoProjeto(arquivos) {
+  const novos = arquivos.filter((arquivo) => arquivo.novo);
+  const ordem = [...novos, ...arquivos.filter((arquivo) => !arquivo.novo)];
+  const linha = (arquivo) =>
+    `- \`${PASTA_DO_PROJETO}/${arquivo.caminho}\` (enviado como "${arquivo.nome.replace(/["`]/g, "'")}")${arquivo.novo ? " — novo" : ""}`;
+  const resto = ordem.slice(LISTADOS);
+  /** @type {Map<string, number>} */
+  const porPasta = new Map();
+  for (const arquivo of resto) {
+    const pasta = arquivo.caminho.includes("/") ? arquivo.caminho.slice(0, arquivo.caminho.lastIndexOf("/")) : ".";
+    porPasta.set(pasta, (porPasta.get(pasta) ?? 0) + 1);
+  }
+  const quantos = arquivos.length === 1 ? "um arquivo" : `${arquivos.length} arquivos`;
+  let destaque = "";
+  if (novos.length === arquivos.length) destaque = " Todos chegaram depois do último ajuste.";
+  else if (novos.length) {
+    destaque = ` ${novos.length === 1 ? "Um chegou" : `${novos.length} chegaram`} depois do último ajuste: ${novos.length === 1 ? "é o marcado" : "são os marcados"} como novo, no topo da lista.`;
+  }
+  return [
+    `## Arquivos do projeto\n\nO cliente mandou ao projeto ${quantos}, copiados para \`${PASTA_DO_PROJETO}/\`.${destaque} Use os que o pedido pede, como dizem as regras em "Arquivos do projeto".`,
+    ordem.slice(0, LISTADOS).map(linha).join("\n"),
+    resto.length
+      ? `E mais ${resto.length}, que o Glob em \`${PASTA_DO_PROJETO}/\` lista: ${[...porPasta].map(([pasta, n]) => `${n} em \`${pasta === "." ? PASTA_DO_PROJETO : `${PASTA_DO_PROJETO}/${pasta}`}/\``).join(", ")}.`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }

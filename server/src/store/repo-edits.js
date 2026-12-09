@@ -32,7 +32,12 @@ const MAX_EDITS_PER_PROJECT = 200;
  *   model: string | null, effort: string | null,
  *   base: EditCommit | null, commit: (EditCommit & { url: string, files: string[] }) | null,
  *   summary: string | null, error: string | null,
+ *   retryOf: string | null,
+ *   anexos: { pasta: string, itens: Array<{ arquivo: string, nome: string, usar: boolean }> } | null,
  * }} RepoEdit
+ *   `retryOf`: o ajuste não enviado de que este é uma nova tentativa.
+ *   `anexos`: o rascunho e os arquivos que foram com o pedido, para a nova
+ *   tentativa levar os mesmos (só o servidor usa; a tela vê `attachments`).
  */
 
 const agora = () => new Date().toISOString();
@@ -55,10 +60,11 @@ export async function getRepoEdit(projectId, editId) {
 
 /**
  * Registra um pedido de ajuste que acabou de entrar na fila.
- * @param {{ projectId: string, repo: string, request: string, attachments?: string[], by?: string | null }} input
+ * @param {{ projectId: string, repo: string, request: string, attachments?: string[], by?: string | null,
+ *   retryOf?: string | null, anexos?: RepoEdit["anexos"] }} input
  * @returns {Promise<RepoEdit>}
  */
-export async function createRepoEdit({ projectId, repo, request, attachments = [], by = null }) {
+export async function createRepoEdit({ projectId, repo, request, attachments = [], by = null, retryOf = null, anexos = null }) {
   const data = await read();
   /** @type {RepoEdit} */
   const edit = {
@@ -82,6 +88,8 @@ export async function createRepoEdit({ projectId, repo, request, attachments = [
     commit: null,
     summary: null,
     error: null,
+    retryOf,
+    anexos,
   };
   const lista = (data.repoEdits[projectId] ??= []);
   lista.push(edit);

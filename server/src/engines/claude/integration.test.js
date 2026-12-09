@@ -111,7 +111,7 @@ describe("pasta de trabalho do motor", { skip: pular }, () => {
 
     const { headless: contrato, modeloEsperado, limites, padroes, opcoes } = await motor.ambiente();
     assert.equal(modeloEsperado, "claude-opus-5-5");
-    assert.deepEqual(contrato.esforco, { criacao: "high", ajuste: "high", briefing: "high" });
+    assert.deepEqual(contrato.esforco, { criacao: "max", ajuste: "high", briefing: "high" });
     // Os comandos que o agente pode rodar são os quatro que a pasta de trabalho encaminha.
     assert.deepEqual(
       contrato.permitir.filter((regra) => regra.startsWith("Bash(")),
@@ -123,7 +123,7 @@ describe("pasta de trabalho do motor", { skip: pular }, () => {
       [typeof padroes.rodadas, typeof padroes.direcao_de_arte, typeof padroes.movimento, typeof padroes.escolher_rota],
       ["number", "string", "string", "boolean"],
     );
-    assert.deepEqual(opcoes, { rodadas: { min: 1, max: 4 }, direcao_de_arte: ["sobria", "autoral", "ousada"], movimento: ["discreto", "expressivo", "cinematografico"] });
+    assert.deepEqual(opcoes, { rodadas: { min: 1, max: 8 }, direcao_de_arte: ["sobria", "autoral", "ousada"], movimento: ["discreto", "expressivo", "cinematografico"] });
     assert.deepEqual(
       [(await motor.frase({ tipo: "criticar", slug: "padaria" })).frase, (await motor.frase({ tipo: "refinar", slug: "padaria" })).frase],
       ["critique o site padaria", "refine o site padaria"],

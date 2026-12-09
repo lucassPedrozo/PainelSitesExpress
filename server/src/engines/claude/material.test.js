@@ -7,6 +7,7 @@ import { after, describe, it } from "node:test";
 import { createZip } from "../../archive/zip-writer.js";
 import {
   ARQUIVO_DAS_INFORMACOES,
+  AVISO_DAS_INFORMACOES,
   copiarMaterial,
   LIMITES_DO_MATERIAL,
   nomeDeFoto,
@@ -195,7 +196,7 @@ describe("material do cliente — a cópia para a pasta de trabalho", () => {
       "fotos-de-banco/hero/pixabay-hero-123.jpg",
       ARQUIVO_DAS_INFORMACOES,
     ].sort());
-    assert.equal(fs.readFileSync(path.join(pastaDoCliente, "material", ARQUIVO_DAS_INFORMACOES), "utf8"), "Loja aberta desde 2015.\n");
+    assert.equal(fs.readFileSync(path.join(pastaDoCliente, "material", ARQUIVO_DAS_INFORMACOES), "utf8"), `${AVISO_DAS_INFORMACOES}\n\nLoja aberta desde 2015.\n`);
     assert.deepEqual([resultado.arquivos, resultado.bytes > 0], [7, true]);
     assert.deepEqual(resultado.pulados, [
       "Material extra.zip › video.mov: O Claude não lê vídeo.",

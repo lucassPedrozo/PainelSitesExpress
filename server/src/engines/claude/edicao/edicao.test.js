@@ -23,6 +23,7 @@ const { linkGeneration, setGenerationDevArea } = await import("../../../store/ge
 const memoria = await import("../../../store/repo-edits.js");
 const { CLAUDE_FALSO, SEGREDOS_DO_PAINEL } = await import("../fixtures/apoio.mjs");
 const { criarMotorFalso } = await import("../fixtures/motor-falso.mjs");
+const { conferirSaida } = await import("../publish.js");
 const { criarServicoClaude } = await import("../service.js");
 const { caminhosDoMotor } = await import("../workspace.js");
 const { criarGit } = await import("./git.js");
@@ -34,6 +35,9 @@ const REPO = "joinvix-sites/aurora-eng";
 const PROJETO = "projeto-aurora";
 const TOKEN = "github_pat_de_teste_0123456789abcdef";
 const remoto = path.join(raiz, "github", "aurora.git");
+const REPO_ESTATICO = "joinvix-sites/copia-fiel";
+const PROJETO_ESTATICO = "projeto-copia-fiel";
+const remotoEstatico = path.join(raiz, "github", "copia-fiel.git");
 const chamadasEm = path.join(raiz, "chamadas.jsonl");
 const engineDir = path.join(raiz, "pacote");
 fs.mkdirSync(path.join(engineDir, "node_modules"), { recursive: true });
@@ -105,19 +109,19 @@ const servico = criarServicoClaude({
     },
   },
   areaDeAprovacao: { configurada: () => true, publicar: async () => ({}), acompanhar: (projectId, id) => acompanhadas.push([projectId, id]) },
-  git: criarGit({ token: () => TOKEN, remoto: () => remoto }),
+  git: criarGit({ token: () => TOKEN, remoto: (repo) => (repo === REPO_ESTATICO ? remotoEstatico : remoto) }),
   log: () => undefined,
 });
 
 /** Espera o ajuste sair da fila e devolve o registro dele na memória. */
-async function terminado(editId, prazoMs = 60_000) {
+async function terminado(editId, projeto = PROJETO, prazoMs = 60_000) {
   const ate = Date.now() + prazoMs;
   while (Date.now() < ate) {
-    const edit = await memoria.getRepoEdit(PROJETO, editId);
+    const edit = await memoria.getRepoEdit(projeto, editId);
     if (edit && edit.status !== "queued" && edit.status !== "running") {
       // O fim da fila (a memória e a área de aprovação) acabou de gravar.
       await new Promise((ok) => setTimeout(ok, 50));
-      return /** @type {NonNullable<typeof edit>} */ (await memoria.getRepoEdit(PROJETO, editId));
+      return /** @type {NonNullable<typeof edit>} */ (await memoria.getRepoEdit(projeto, editId));
     }
     await new Promise((ok) => setTimeout(ok, 50));
   }
@@ -329,5 +333,236 @@ describe("a edição livre", { skip: !temGit }, () => {
     const texto = lines.map((linha) => linha.texto).join("\n");
     assert.ok(!texto.includes(raiz) && !texto.includes(raiz.replace(/\\/g, "/")));
     assert.ok(!texto.includes(TOKEN));
+  });
+
+  it("o ajuste não enviado roda de novo, com o mesmo pedido e os mesmos anexos", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const anexo = await servico.anexarNaEdicao(PROJETO, { nome: "Fachada.png", corpo: png });
+    controle.cenario = "edicao-quebra";
+    const { edit: pedido } = await servico.pedirEdicao(
+      PROJETO,
+      { pedido: "Ponha a fachada no topo", anexos: { draft: anexo.draft, items: [{ file: anexo.file, name: anexo.name, use: false }] } },
+      { quem: "Ana" },
+    );
+    const falhou = await terminado(pedido.id);
+    assert.equal(falhou.status, "failed");
+
+    controle.cenario = "edicao-nada";
+    const { edit: novo } = await servico.repetirEdicao(PROJETO, falhou.id, { quem: "Bia" });
+    const repetido = await terminado(novo.id);
+    assert.equal(repetido.retryOf, falhou.id);
+    assert.equal(repetido.request, "Ponha a fachada no topo");
+    assert.deepEqual(repetido.attachments, ["Fachada.png"]);
+    assert.equal(repetido.by, "Bia");
+    assert.equal(repetido.status, "unchanged", repetido.error ?? "");
+    assert.match(chamadas().at(-1).entrada, /Arquivos anexados[\s\S]*Fachada\.png/);
+    // O que não foi enviado continua no histórico como estava.
+    assert.equal((await memoria.getRepoEdit(PROJETO, falhou.id))?.status, "failed");
+    // O rascunho dos anexos não vai à tela.
+    const aba = await servico.edicoes(PROJETO);
+    assert.ok(aba.edits.every((edit) => !("anexos" in JSON.parse(JSON.stringify(edit)))));
+  });
+
+  it("os arquivos do projeto vão ao clone, e o que o código cita entra no commit", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    await servico.guardarArquivoDoProjeto(PROJETO, { caminho: "Fotos novas/Fachada.png", corpo: png });
+    await servico.guardarArquivoDoProjeto(PROJETO, { caminho: "Fotos novas/Equipe.png", corpo: png });
+    assert.ok((await servico.arquivosDoProjeto(PROJETO)).files.every((arquivo) => arquivo.isNew));
+
+    const edit = await pedir("Ponha a foto nova da fachada no topo", "edicao-arquivo");
+    assert.equal(edit.status, "pushed", edit.error ?? "");
+    // Só a citada vai ao repositório; a cópia do painel fica fora do Git.
+    assert.deepEqual([...(edit.commit?.files ?? [])].sort(), ["public/arquivos-do-projeto/fotos-novas/fachada.png", "src/App.tsx"]);
+    assert.ok(arquivoNoGithub("public/arquivos-do-projeto/fotos-novas/fachada.png").length > 0);
+    assert.throws(() => arquivoNoGithub(".painel-arquivos/fotos-novas/equipe.png"));
+
+    const entrada = chamadas().at(-1).entrada;
+    assert.match(entrada, /## Arquivos do projeto[\s\S]*Todos chegaram depois do último ajuste/);
+    assert.match(entrada, /`\.painel-arquivos\/fotos-novas\/fachada\.png` \(enviado como "Fotos novas\/Fachada\.png"\) — novo/);
+    // Depois do ajuste, nenhum é novo; o próximo pedido ainda recebe a lista.
+    assert.ok((await servico.arquivosDoProjeto(PROJETO)).files.every((arquivo) => !arquivo.isNew));
+    await pedir("Troque o título", "edicao-nada");
+    assert.match(chamadas().at(-1).entrada, /## Arquivos do projeto[\s\S]*\(enviado como "Fotos novas\/Fachada\.png"\)\n/);
+    assert.doesNotMatch(chamadas().at(-1).entrada, /— novo/);
+    await servico.removerArquivoDoProjeto(PROJETO, { caminho: "Fotos novas" });
+  });
+
+  it("só o que não foi enviado roda de novo", async () => {
+    const enviado = (await memoria.listRepoEdits(PROJETO)).find((edit) => edit.status === "pushed");
+    await assert.rejects(servico.repetirEdicao(PROJETO, enviado?.id), /não foi enviado ao GitHub pode rodar de novo/);
+    await assert.rejects(servico.repetirEdicao(PROJETO, "aj-nao-existe"), /não encontrado/);
+  });
+});
+
+describe("um site estático, sem package.json", { skip: !temGit }, () => {
+  const copia = path.join(raiz, "copia-fiel");
+  const noGithub = (arquivo) => g(remotoEstatico, ["show", `main:${arquivo}`]);
+  const pedirNaCopia = async (pedido, cenario) => {
+    controle.cenario = cenario;
+    const { edit } = await servico.pedirEdicao(PROJETO_ESTATICO, { pedido }, { quem: "Ana" });
+    return terminado(edit.id, PROJETO_ESTATICO);
+  };
+
+  before(async () => {
+    if (!temGit) return;
+    g(raiz, ["init", "-q", "--bare", "-b", "main", remotoEstatico]);
+    g(raiz, ["clone", "-q", remotoEstatico, copia]);
+    g(copia, ["checkout", "-q", "-b", "main"]);
+    // O index.html é o site; o src/App.tsx é o que o claude falso sabe editar.
+    fs.mkdirSync(path.join(copia, "src"), { recursive: true });
+    fs.writeFileSync(path.join(copia, "index.html"), "<h1>Copia</h1>\n");
+    fs.writeFileSync(path.join(copia, "src", "App.tsx"), "export default function App() {\n  return <h1>Bem-vindo</h1>;\n}\n");
+    g(copia, ["add", "-A"]);
+    g(copia, ["commit", "-q", "-m", "Site enviado pelo painel Sites Express"], COMO_PAINEL);
+    g(copia, ["push", "-q", "-u", "origin", "main"]);
+    await linkGeneration(PROJETO_ESTATICO, { id: "3f1c2b9a-0000-4000-8000-0000000000bb", repoFullName: REPO_ESTATICO, by: "Ana" });
+  });
+
+  it("o ajuste vai ao GitHub sem npm nem build, e o pedido avisa que o site é estático", async () => {
+    const edit = await pedirNaCopia("Troque o título", "edicao");
+    assert.equal(edit.status, "pushed", edit.error ?? "");
+    assert.match(noGithub("src/App.tsx"), /Bem-vindo à Aurora/);
+    assert.throws(() => noGithub("package.json"));
+    assert.match(chamadas().at(-1).entrada, /## Este site é estático/);
+
+    const { lines } = await servico.logDaEdicao(PROJETO_ESTATICO, edit.id);
+    const texto = lines.map((linha) => linha.texto).join("\n");
+    assert.match(texto, /Site estático, sem build: o resultado não foi testado/);
+    assert.doesNotMatch(texto, /Dependências do site instaladas|Build aprovado/);
+  });
+
+  it("um arquivo do projeto citado no código fica na raiz, que é o que se publica", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    await servico.guardarArquivoDoProjeto(PROJETO_ESTATICO, { caminho: "Fotos novas/Fachada.png", corpo: png });
+    const edit = await pedirNaCopia("Ponha a foto nova da fachada no topo", "edicao-arquivo");
+    assert.equal(edit.status, "pushed", edit.error ?? "");
+    assert.ok(noGithub("arquivos-do-projeto/fotos-novas/fachada.png").length > 0);
+    assert.throws(() => noGithub("public/arquivos-do-projeto/fotos-novas/fachada.png"));
+    await servico.removerArquivoDoProjeto(PROJETO_ESTATICO, { caminho: "Fotos novas" });
+  });
+
+  it("um site com package.json não recebe o aviso", async () => {
+    await pedir("Troque o título", "edicao-nada");
+    assert.doesNotMatch(chamadas().at(-1).entrada, /Este site é estático/);
+  });
+
+  it("sem package.json e sem index.html não há site: o Claude nem é chamado", async () => {
+    g(copia, ["pull", "--quiet", "origin", "main"]);
+    fs.rmSync(path.join(copia, "index.html"));
+    g(copia, ["add", "-A"]);
+    g(copia, ["commit", "-q", "-m", "Sem a página inicial"], COMO_PAINEL);
+    g(copia, ["push", "-q", "origin", "main"]);
+    const antes = chamadas().length;
+    const edit = await pedirNaCopia("Troque o título", "edicao");
+    assert.equal(edit.status, "failed");
+    assert.match(edit.error ?? "", /nem index\.html/);
+    assert.equal(chamadas().length, antes);
+  });
+
+  it("a conferência de um site estático ignora imports, e continua barrando credencial, inclusive em PHP", async () => {
+    const dir = path.join(raiz, "conferencia");
+    fs.mkdirSync(dir, { recursive: true });
+    const arquivo = (nome, conteudo) => {
+      const absolute = path.join(dir, nome);
+      fs.writeFileSync(absolute, conteudo);
+      return { path: nome, absolute, size: conteudo.length, origem: /** @type {const} */ ("projeto") };
+    };
+    const js = arquivo("tema.js", 'import "pacote-solto";\nimport("outro-pacote");\n');
+    assert.deepEqual(await conferirSaida([js], { declaradas: null }), []);
+    const php = arquivo("enviar.php", '<?php $senha = "valor-do-segredo-123";\n');
+    const motivos = await conferirSaida([php], { declaradas: null, segredos: [["SMTP_PASS", "valor-do-segredo-123"]] });
+    assert.match(motivos.join("\n"), /enviar\.php contém o valor de SMTP_PASS/);
+  });
+});
+
+describe("a instalação das dependências do site", () => {
+  // Um npm falso: anota cada chamada e, sem `--legacy-peer-deps`, quebra como
+  // o npm 11 quebrou nas pares opcionais do vitest (ou falha por outro motivo).
+  const pasta = path.join(raiz, "npm-falso");
+  const chamadas = path.join(pasta, "chamadas.jsonl");
+  const script = path.join(pasta, "npm.mjs");
+  const bin = path.join(pasta, process.platform === "win32" ? "npm.cmd" : "npm");
+  fs.mkdirSync(pasta, { recursive: true });
+  fs.writeFileSync(
+    script,
+    `import fs from "node:fs";
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(chamadas)}, JSON.stringify(args) + "\\n");
+if (fs.existsSync("falha-de-rede")) { console.error("npm error code ECONNRESET"); process.exit(1); }
+if (args[0] === "ci" && fs.readFileSync("package-lock.json", "utf8").includes("velha")) {
+  console.error("npm error \`npm ci\` can only install packages when your package.json and package-lock.json are in sync.\\nnpm error Missing: framer-motion@12.35.2 from lock file");
+  process.exit(1);
+}
+if (!fs.existsSync("pares-ok") && !args.includes("--legacy-peer-deps")) { console.error("npm error Cannot read properties of null (reading 'edgesOut')"); process.exit(1); }
+fs.mkdirSync("node_modules", { recursive: true });
+`,
+  );
+  if (process.platform === "win32") fs.writeFileSync(bin, `@node "${script}" %*\r\n`);
+  else fs.writeFileSync(bin, `#!/bin/sh\nexec node "${script}" "$@"\n`, { mode: 0o755 });
+
+  const site = (nome) => {
+    const dir = path.join(pasta, nome);
+    fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: nome, devDependencies: { vitest: "^4.1.10" } }));
+    fs.writeFileSync(path.join(dir, "bun.lock"), "{}");
+    return dir;
+  };
+  const lidas = () => fs.readFileSync(chamadas, "utf8").trim().split("\n").map((linha) => JSON.parse(linha));
+
+  it("sem package.json, o npm nunca roda: ele subiria até o package.json de uma pasta de cima", async () => {
+    fs.rmSync(chamadas, { force: true });
+    const git = criarGit({ token: () => TOKEN, npmBin: bin });
+    const dir = path.join(pasta, "estatico");
+    fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+    assert.equal(git.temPacote(dir), false);
+    assert.deepEqual(await git.instalar(dir), { instalou: false });
+    assert.deepEqual(await git.build(dir), { ok: true, saida: "" });
+    assert.equal(await git.dependenciasDeclaradas(dir), null);
+    assert.ok(!fs.existsSync(chamadas), "o npm foi chamado");
+  });
+
+  it("o npm se perde nas dependências pares: tenta de novo com --legacy-peer-deps", async () => {
+    fs.rmSync(chamadas, { force: true });
+    const git = criarGit({ token: () => TOKEN, npmBin: bin });
+    assert.deepEqual(await git.instalar(site("pares")), { instalou: true });
+    const feitas = lidas();
+    assert.equal(feitas.length, 2);
+    assert.ok(!feitas[0].includes("--legacy-peer-deps"));
+    assert.deepEqual(feitas[1], [...feitas[0], "--legacy-peer-deps"]);
+  });
+
+  it("o package-lock.json ficou para trás: instala sem ele, e ele fica como estava", async () => {
+    fs.rmSync(chamadas, { force: true });
+    const git = criarGit({ token: () => TOKEN, npmBin: bin });
+    const dir = site("trava-velha");
+    fs.writeFileSync(path.join(dir, "package-lock.json"), '{"velha":true}');
+    fs.writeFileSync(path.join(dir, "pares-ok"), "");
+    assert.deepEqual(await git.instalar(dir), { instalou: true });
+    const feitas = lidas();
+    assert.equal(feitas.length, 2);
+    assert.equal(feitas[0][0], "ci");
+    assert.deepEqual(feitas[1], ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock"]);
+    assert.equal(fs.readFileSync(path.join(dir, "package-lock.json"), "utf8"), '{"velha":true}');
+  });
+
+  it("trava velha e pares quebradas: as duas segundas tentativas, em ordem", async () => {
+    fs.rmSync(chamadas, { force: true });
+    const git = criarGit({ token: () => TOKEN, npmBin: bin });
+    const dir = site("trava-velha-pares");
+    fs.writeFileSync(path.join(dir, "package-lock.json"), '{"velha":true}');
+    assert.deepEqual(await git.instalar(dir), { instalou: true });
+    const feitas = lidas();
+    assert.equal(feitas.length, 3);
+    assert.deepEqual(feitas[2], [...feitas[1], "--legacy-peer-deps"]);
+    assert.ok(feitas[2].includes("--no-package-lock"));
+  });
+
+  it("outra falha do npm não ganha segunda tentativa", async () => {
+    fs.rmSync(chamadas, { force: true });
+    const git = criarGit({ token: () => TOKEN, npmBin: bin });
+    const dir = site("rede");
+    fs.writeFileSync(path.join(dir, "falha-de-rede"), "");
+    await assert.rejects(git.instalar(dir), /instalação das dependências do site falhou \(npm install\).*ECONNRESET/s);
+    assert.equal(lidas().length, 1);
   });
 });

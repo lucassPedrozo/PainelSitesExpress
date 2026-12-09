@@ -26,7 +26,10 @@ import {
 } from "../store/tags.js";
 import { listLocalProjects } from "../store/local-projects.js";
 import { driveScoped, projectScoped } from "../security/project-scope.js";
-import { siteOfOtherCollections } from "./projects-helpers.js";
+import { isNewProject, listProjectOpens, markProjectOpened } from "../store/project-opens.js";
+import { duplicateCollections, siteOfOtherCollections } from "./projects-helpers.js";
+import { resumoDaCopia } from "../copia/servico.js";
+import { resumoDaExtracao } from "../extracao/servico.js";
 import { hasSiteSource, statsForLocalProject } from "./local-projects.js";
 
 /**
@@ -125,6 +128,8 @@ projectsRouter.get("/projects", async (req, res) => {
       source: "panel",
       purpose: project.kind ?? "site",
       hasSite: localSites[index],
+      copy: resumoDaCopia(project),
+      extraction: resumoDaExtracao(project),
     });
     stats.push(localStats[index]);
   }
@@ -156,6 +161,15 @@ projectsRouter.get("/projects", async (req, res) => {
   }
 
   const domainSites = siteOfOtherCollections(folders, domains, generations);
+  const duplicates = duplicateCollections(
+    folders.map((folder, index) => ({
+      id: folder.id,
+      domain: domains[index],
+      receivedAt: details[folder.id]?.receivedAt ?? folder.createdTime,
+      hidden: Boolean(details[folder.id]?.hidden),
+    })),
+  );
+  const opens = await listProjectOpens();
 
   const projects = folders.map((folder, index) => {
     const s = stats[index] ?? emptyStats;
@@ -171,6 +185,8 @@ projectsRouter.get("/projects", async (req, res) => {
       purpose: folder.purpose ?? null,
       /** Só nos do painel de site: há um site pronto entre os arquivos. */
       hasSite: folder.hasSite ?? null,
+      copy: folder.copy ?? null,
+      extraction: folder.extraction ?? null,
       name: folder.name,
       description: folder.description ?? null,
       // A data corrigida à mão vale em todo lugar: ordem, faixas, Dashboard.
@@ -209,6 +225,10 @@ projectsRouter.get("/projects", async (req, res) => {
           }
         : null,
       domainCollections: domain ? collectionsByDomain.get(domain) : 0,
+      /** Outra coleta do mesmo domínio chegou antes — ver `duplicateCollections`. */
+      duplicate: duplicates[index],
+      /** Chegou e ninguém da equipe abriu ainda — ver `isNewProject`. */
+      isNew: isNewProject(folder.id, folder.createdTime, opens),
       /**
        * Só nas coletas sem site: o site do mesmo domínio registrado em outra
        * coleta — ver `siteOfOtherCollections`.
@@ -263,6 +283,15 @@ projectsRouter.put(
     res.json({ tagIds: await setProjectTags(req.params.id, tagIds) });
   },
 );
+
+/**
+ * Alguém abriu o projeto: ele deixa de ser novo para a equipe inteira. Quem
+ * pode ver a lista pode abrir — não pede permissão. Só a primeira abertura
+ * grava.
+ */
+projectsRouter.post("/projects/:id/opened", projectScoped, async (req, res) => {
+  res.json({ opened: await markProjectOpened(String(req.params.id), { by: req.identity?.name ?? null }) });
+});
 
 /**
  * Corrige à mão o que o painel calcula — domínio, data de recebimento, etapa —

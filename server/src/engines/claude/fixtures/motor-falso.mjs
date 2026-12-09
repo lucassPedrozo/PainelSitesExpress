@@ -87,12 +87,13 @@ export function criarMotorFalso({ trabalho }) {
     const gravado = pipelineDe(slug)
     const imposto = estado.projetos[slug] ?? {}
     const e = { etapaAberta: null, aguardandoAprovacao: false, entregue: gravado ? gravado.fase === 'entregue' : true, ...imposto }
-    const fase = e.etapaAberta ?? (e.aguardandoAprovacao ? 'aprovacao' : e.entregue ? 'entregue' : (gravado?.fase ?? 'geracao'))
-    const pipeline = { rodadas: gravado?.rodadas ?? PADROES.rodadas, rodada: gravado?.rodada ?? 0, fase }
+    const fase = e.etapaAberta ?? (e.aguardandoAprovacao ? 'aprovacao' : e.entregue ? 'entregue' : (imposto.fase ?? gravado?.fase ?? 'geracao'))
+    const abaixoDaNota = !e.etapaAberta && fase === 'abaixo_da_nota'
+    const pipeline = { rodadas: gravado?.rodadas ?? PADROES.rodadas, rodada: gravado?.rodada ?? 0, fase, notaMinima: 9 }
     // O passo seguinte: continuar o que ficou aberto, criticar ou refinar; nada enquanto a direção espera alguém e depois da entrega.
-    const proximo = 'proximo' in imposto ? imposto.proximo : e.etapaAberta ? 'continuar' : e.aguardandoAprovacao || e.entregue ? null : ({ critica: 'criticar', refino: 'refinar' }[fase] ?? 'continuar')
-    const situacao = e.aguardandoAprovacao ? 'aguardando aprovação' : e.etapaAberta ? `etapa ${e.etapaAberta} aberta` : e.entregue ? 'entregue' : fase === 'critica' ? 'em crítica' : fase === 'refino' ? 'em refino' : 'em geração'
-    return { etapaAberta: e.etapaAberta, aguardandoAprovacao: e.aguardandoAprovacao, entregue: e.entregue, proximo, pipeline, situacao }
+    const proximo = 'proximo' in imposto ? imposto.proximo : e.etapaAberta ? 'continuar' : e.aguardandoAprovacao || e.entregue || abaixoDaNota ? null : ({ critica: 'criticar', refino: 'refinar' }[fase] ?? 'continuar')
+    const situacao = e.aguardandoAprovacao ? 'aguardando aprovação' : e.etapaAberta ? `etapa ${e.etapaAberta} aberta` : e.entregue ? 'entregue' : abaixoDaNota ? 'abaixo da nota' : fase === 'critica' ? 'em crítica' : fase === 'refino' ? 'em refino' : fase === 'textos' ? 'em textos' : 'em geração'
+    return { etapaAberta: e.etapaAberta, aguardandoAprovacao: e.aguardandoAprovacao, entregue: e.entregue, proximo, pipeline, situacao, abaixoDaNota }
   }
 
   const sitesDe = (texto = '') => [...texto.matchAll(/(?:www\.)?((?:[a-z0-9-]+\.)+(?:com\.br|com))/gi)].map((m) => m[1].toLowerCase())
@@ -110,6 +111,10 @@ export function criarMotorFalso({ trabalho }) {
       slug,
       ...e,
       aprovacaoHumana: false,
+      notaMinima: e.pipeline.notaMinima,
+      aceito: estado.projetos[slug]?.aceito ?? null,
+      evolucao: pipelineDe(slug)?.evolucao ?? [],
+      textos: pipelineDe(slug)?.textos ?? null,
       brief: e.aguardandoAprovacao ? 'Arquétipo: vibrante-direto' : null,
       fotosPropostas: [],
       rotas: rotasDe(slug, e),
@@ -214,6 +219,19 @@ export function criarMotorFalso({ trabalho }) {
       if (!rotas.some((rota) => rota.n === Number(n))) throw recusa(`A rota ${n} não está entre as propostas deste site.`)
       // A escolhida fica registrada, e a direção vai ser refeita com ela: o site deixa de esperar alguém.
       estado.projetos[slug] = { ...(estado.projetos[slug] ?? {}), aguardandoAprovacao: false, entregue: false, proximo: 'continuar', rotas: rotas.map((rota) => ({ ...rota, escolhida: rota.n === Number(n) })) }
+      return projeto(slug)
+    },
+    maisRodadas: async (slug, quantas = 1) => {
+      const e = estadoDe(slug)
+      if (!e.abaixoDaNota) throw recusa(`"${slug}" ainda não chegou ao limite de rodadas: continue a criação.`)
+      // O limite sobe, e o que anda é o refino que responde à última crítica.
+      estado.projetos[slug] = { ...(estado.projetos[slug] ?? {}), fase: 'refino', proximo: 'refinar', rodadasAMais: quantas }
+      return projeto(slug)
+    },
+    aceitar: async (slug) => {
+      const e = estadoDe(slug)
+      if (!e.abaixoDaNota) throw recusa(`"${slug}" ainda está em criação: não há o que aceitar.`)
+      estado.projetos[slug] = { ...(estado.projetos[slug] ?? {}), entregue: true, proximo: null, aceito: { em: new Date().toISOString(), rodada: e.pipeline.rodada, notas: {} } }
       return projeto(slug)
     },
     abortar: async (slug) => {

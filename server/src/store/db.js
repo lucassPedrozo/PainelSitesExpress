@@ -55,15 +55,18 @@ const empty = () => ({
   localProjects: [],
   claude: emptyClaude(),
   repoEdits: {},
+  opened: { since: new Date().toISOString(), projects: {} },
+  runHistory: [],
 });
 
 /**
  * O que o painel guarda do motor Claude — ver `store/claude.js`. Os sites que
  * ele gera entram em `generations`, como os outros; aqui fica o que vem antes
- * do site (a pasta de trabalho de cada projeto), a fila e as execuções.
+ * do site (a pasta de trabalho de cada projeto), a fila, as execuções e o
+ * consumo de cada projeto.
  */
 function emptyClaude() {
-  return { projects: {}, queue: [], runs: [] };
+  return { projects: {}, queue: [], runs: [], usage: {} };
 }
 
 let state = null;
@@ -147,10 +150,22 @@ async function load() {
         projects: parsed.claude?.projects ?? {},
         queue: Array.isArray(parsed.claude?.queue) ? parsed.claude.queue : [],
         runs: Array.isArray(parsed.claude?.runs) ? parsed.claude.runs : [],
+        // O consumo de cada projeto (store/claude.js): nasceu depois das execuções.
+        usage: parsed.claude?.usage && typeof parsed.claude.usage === "object" ? parsed.claude.usage : {},
       },
       // A memória dos ajustes pelo Claude em sites de repositório (store/repo-edits.js): nasceu depois.
       repoEdits: parsed.repoEdits && typeof parsed.repoEdits === "object" ? parsed.repoEdits : {},
+      // Quem já abriu cada projeto (store/project-opens.js): nasceu depois. O
+      // corte vale a partir de agora — o que chegou antes não é novo.
+      opened: {
+        since: parsed.opened?.since ?? new Date().toISOString(),
+        projects: parsed.opened?.projects && typeof parsed.opened.projects === "object" ? parsed.opened.projects : {},
+      },
+      // As execuções do GitHub já concluídas (store/run-history.js): nasceu
+      // depois. Começa vazio e se enche na primeira conferência de cada site.
+      runHistory: Array.isArray(parsed.runHistory) ? parsed.runHistory : [],
     };
+    if (!parsed.opened?.since) await flush();
 
     // A etiqueta de finalizado nasceu depois das outras: adota a existente pelo
     // nome, ou cria. `null` explícito continua significando "foi excluída".

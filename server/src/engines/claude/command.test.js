@@ -60,7 +60,12 @@ describe("linha de comando do claude -p", () => {
     for (const valor of ["--dangerously-skip-permissions", "opus --resume x", "modelo;rm", ""]) assert.ok(!MODELO_VALIDO.test(valor), valor);
     assert.deepEqual(
       MODELOS.map((modelo) => [modelo.id, modelo.rotulo]),
-      [["claude-opus-5-5", "Opus 5.5"], ["claude-fable-5-1", "Fable 5.1"], ["claude-sonnet-5-5", "Sonnet 5.5"]],
+      [
+        ["claude-opus-5-5", "Opus 5.5"],
+        ["claude-fable-5-2", "Fable 5.2"],
+        ["claude-sonnet-5-5", "Sonnet 5.5"],
+        ["claude-haiku-5-5", "Haiku 5.5"],
+      ],
     );
     assert.ok(MODELOS.every((modelo) => MODELO_VALIDO.test(modelo.id)));
   });
@@ -173,7 +178,7 @@ describe("stream do claude", () => {
     assert.deepEqual(formatar(volta("d", "Limite de 20 chamadas atingido.", true)), [{ tipo: "erro", texto: "Limite de 20 chamadas atingido." }]);
     assert.match(
       formatar({ type: "result", subtype: "success", is_error: false, duration_ms: 61000, num_turns: 9, total_cost_usd: 1.5 })[0].texto,
-      /1m01s · 9 turnos · estimativa do Claude Code: US\$ 1\.5000 \(o consumo sai da assinatura\)/,
+      /1m01s · 9 turnos · estimativa do Claude Code para a sessão até aqui: US\$ 1\.5000 \(o consumo sai da assinatura\)/,
     );
     assert.deepEqual(formatar({ type: "joinvixable", subtype: "aviso", texto: "sessão nova" }), [{ tipo: "aviso", texto: "sessão nova" }]);
     assert.deepEqual(formatar({ type: "joinvixable", subtype: "inicio" }), []);

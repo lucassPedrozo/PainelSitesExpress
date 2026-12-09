@@ -77,6 +77,14 @@ export function planSiteFiles(entries) {
   const hasIndex = inner.some((item) => item.repoPath === "index.html");
 
   if (!inner.length) throw httpError(422, "Não há arquivos nesta origem.");
+  // WordPress e afins: o código sem o banco e sem o servidor PHP não é um site que
+  // abre, e o `wp-config.php` traz a senha do banco. A cópia pelo endereço serve.
+  if (!hasPackage && !hasIndex && inner.some((item) => /^(wp-config\.php|index\.php)$/i.test(item.repoPath))) {
+    throw httpError(
+      422,
+      "Estes arquivos são de um site em PHP (WordPress, por exemplo), que precisa de servidor e banco de dados para abrir. A publicação do painel é de páginas prontas: use a cópia pelo endereço do site.",
+    );
+  }
   if (!hasPackage && !hasIndex) {
     throw httpError(
       422,
@@ -104,6 +112,10 @@ export function planSiteFiles(entries) {
     }
     if (ENV_FILE.test(name) && !ENV_TEMPLATE.test(name)) {
       skip("arquivos .env — podem ter chaves; informe as variáveis de build ao publicar");
+      continue;
+    }
+    if (/^wp-config(-sample)?\.php$/i.test(name)) {
+      skip("configuração do WordPress (wp-config.php) — traz a senha do banco");
       continue;
     }
     if (JUNK_FILE.test(name)) {

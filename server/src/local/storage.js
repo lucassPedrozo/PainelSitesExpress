@@ -296,6 +296,23 @@ export async function removeEntry(projectId, relativePath) {
   await fs.rm(absolute, { recursive: true, force: true, maxRetries: 3 });
 }
 
+/**
+ * Troca uma pasta do projeto por outra, já pronta na mesma unidade de disco. O
+ * caminho é conferido como qualquer outro, e a versão anterior só sai quando a
+ * nova está inteira.
+ *
+ * @param {string} projectId
+ * @param {string} relativePath
+ * @param {string} origem pasta montada fora do projeto
+ */
+export async function replaceFolder(projectId, relativePath, origem) {
+  const { relative, absolute } = resolveInProject(projectId, relativePath);
+  if (!relative) throw httpError(400, "Informe a pasta a substituir.");
+  await fs.mkdir(path.dirname(absolute), { recursive: true });
+  await fs.rm(absolute, { recursive: true, force: true, maxRetries: 3 });
+  await renameWithRetry(origem, absolute);
+}
+
 /** Apaga a pasta do projeto — junto com o registro dele. */
 export async function removeProjectFiles(projectId) {
   await fs.rm(projectDir(projectId), { recursive: true, force: true, maxRetries: 3 });

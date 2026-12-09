@@ -85,6 +85,57 @@ test('rodapé com o link sem o ".br", num pedaço carregado depois: é assinatur
   }
 })
 
+test('rodapé com a logo da Joinvix como imagem, sem link: é assinatura, e nenhuma faixa entra', { skip: !hasBash }, () => {
+  // O caso de um site na área de aprovação: o rodapé do site já traz a logo
+  // (um arquivo do próprio site, sem link), e o passo colava uma segunda
+  // faixa embaixo, porque só procurava o link para joinvix.com.
+  const html = '<html><head></head><body><div id="root"></div></body></html>'
+  const root = setup({
+    'dist/index.html': html,
+    'dist/assets/index-a1.js': 'const te="/assets/rodape-joinvix-B1usepQ_.png";jsx("img",{src:te,alt:"Desenvolvimento e Hospedagem"})',
+    'dist/assets/rodape-joinvix-B1usepQ_.png': 'png',
+  })
+  try {
+    const result = run(root)
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /Assinatura Joinvix presente no site\./)
+    assert.doesNotMatch(readFileSync(resolve(root, 'dist/index.html'), 'utf8'), /id="joinvix-assinatura"/)
+    assert.equal(existsSync(resolve(root, 'dist/joinvix-assinatura.png')), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('logo com outro nome de arquivo, mas com a Joinvix no alt: é assinatura', { skip: !hasBash }, () => {
+  const html = '<html><head></head><body><div id="root"></div></body></html>'
+  const root = setup({
+    'dist/index.html': html,
+    'dist/assets/index-a1.js': 'jsx("img",{src:"/assets/assinatura-x9.png",alt:"Desenvolvimento e Hospedagem JoinVix"})',
+  })
+  try {
+    const result = run(root)
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /Assinatura Joinvix presente no site\./)
+    assert.doesNotMatch(readFileSync(resolve(root, 'dist/index.html'), 'utf8'), /id="joinvix-assinatura"/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a Joinvix citada fora de uma imagem ou de um link não conta: a faixa entra', { skip: !hasBash }, () => {
+  const root = setup({
+    'dist/index.html': '<html><head><meta name="author" content="Joinvix"></head><body><div id="root"></div></body></html>',
+    'dist/assets/index-a1.js': 'jsx("p",{children:"Parceria com a Joinvix"})',
+  })
+  try {
+    const result = run(root)
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(readFileSync(resolve(root, 'dist/index.html'), 'utf8'), /id="joinvix-assinatura"/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('sem assinatura, insere a faixa antes de </body> e copia a logo', { skip: !hasBash }, () => {
   const root = setup({
     'dist/index.html': '<html><body><div id="root"></div>\n<script src="./a.js"></script></body></html>',

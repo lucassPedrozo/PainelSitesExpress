@@ -16,7 +16,7 @@ process.env.PANEL_DATA_DIR = dataDir;
 
 const { resetStoreForTests } = await import("./db.js");
 const modules = await Promise.all(
-  ["tags", "project-names", "generations", "publications", "access-users"].map(
+  ["tags", "project-names", "generations", "publications", "access-users", "claude"].map(
     (name) => import(`./${name}.js`),
   ),
 );
@@ -364,5 +364,186 @@ describe("store", () => {
       assert.equal(semData.createdAt, semData.linkedAt);
       const futuro = await store.linkGeneration("pasta-3", { id: "lov-y", createdAt: "2999-01-01T00:00:00.000Z" });
       assert.equal(futuro.createdAt, futuro.linkedAt);
+    }));
+
+  it("o consumo de cada execução terminada fica no projeto, uma vez só, e sobrevive à saída da execução", () =>
+    silenced(async () => {
+      const store = await freshStore();
+      const base = { projectId: "p1", tipo: "ajuste", data: "2026-10-20T12:00:00.000Z", por: "Ana", modelo: "claude-opus-5-5" };
+      await store.recordClaudeRun({ ...base, id: "r1", status: "rodando" });
+      assert.deepEqual(await store.listClaudeUsage("p1"), [], "rodando ainda não consumiu");
+
+      const tokens = { entrada: 10, saida: 200, cache_leitura: 3000, cache_escrita: 400 };
+      const fim = { ...base, id: "r1", status: "sucesso", total_cost_usd: 1.25, tokens, duracao_ms: 60_000, turnos: 8 };
+      await store.recordClaudeRun(fim);
+      // Regravada (o executor grava mais de uma vez no fim): não conta em dobro.
+      await store.recordClaudeRun(fim);
+      assert.deepEqual(await store.listClaudeUsage("p1"), [
+        {
+          runId: "r1",
+          at: "2026-10-20T12:00:00.000Z",
+          type: "ajuste",
+          status: "sucesso",
+          by: "Ana",
+          costUsd: 1.25,
+          sessionCostUsd: 1.25,
+          sessionId: null,
+          resumed: null,
+          tokens: { input: 10, output: 200, cacheRead: 3000, cacheWrite: 400 },
+          durationMs: 60_000,
+          turns: 8,
+          model: "claude-opus-5-5",
+        },
+      ]);
+
+      // Execução sem projeto não entra; a de outro projeto fica no dele.
+      await store.recordClaudeRun({ id: "teste", tipo: "teste", status: "sucesso", total_cost_usd: 0.01 });
+      await store.recordClaudeRun({ ...base, id: "r2", projectId: "p2", status: "falha", total_cost_usd: null });
+      assert.equal((await store.listClaudeUsage("p1")).length, 1);
+      assert.deepEqual(
+        (await store.listClaudeUsage("p2")).map((item) => [item.runId, item.costUsd, item.tokens]),
+        [["r2", null, null]],
+      );
+
+      // Trezentas execuções depois, a primeira saiu do registro, mas o consumo dela fica.
+      for (let i = 0; i < 300; i += 1) {
+        await store.recordClaudeRun({ id: `x${i}`, projectId: "p3", tipo: "refinar", status: "sucesso" });
+      }
+      assert.equal((await store.listClaudeRuns({ projectId: "p1" })).length, 0);
+      assert.equal((await store.listClaudeUsage("p1"))[0].costUsd, 1.25);
+
+      resetStoreForTests();
+      assert.equal((await store.listClaudeUsage("p1"))[0].runId, "r1", "gravado em disco");
+    }));
+
+  it("as execuções de antes do registro de consumo entram uma vez, com os tokens do stream", () =>
+    silenced(async () => {
+      await fs.writeFile(
+        dataFile,
+        JSON.stringify({
+          claude: {
+            projects: {},
+            queue: [],
+            runs: [
+              { id: "b", projectId: "p1", tipo: "refinar", data: "2026-10-09T10:00:00.000Z", status: "sucesso", total_cost_usd: 2, log: "b.jsonl" },
+              { id: "a", projectId: "p1", tipo: "cliente", data: "2026-10-08T10:00:00.000Z", status: "interrompida", log: "a.jsonl" },
+              { id: "c", projectId: "p1", tipo: "ajuste", data: "2026-10-10T10:00:00.000Z", status: "rodando" },
+            ],
+          },
+        }),
+      );
+      const store = await freshStore();
+      const lidos = [];
+      const doStream = (run) => {
+        lidos.push(run.id);
+        return run.id === "b" ? { entrada: 1, saida: 2, cache_leitura: 3, cache_escrita: 4 } : null;
+      };
+      assert.equal(await store.backfillClaudeUsage(doStream), 2);
+      // Na ordem do tempo, e sem a que ainda roda.
+      assert.deepEqual(
+        (await store.listClaudeUsage("p1")).map((item) => [item.runId, item.costUsd, item.tokens]),
+        [
+          ["a", null, null],
+          ["b", 2, { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }],
+        ],
+      );
+      // Os tokens recuperados ficam também na execução: o stream não é lido de novo.
+      assert.deepEqual(
+        (await readDisk()).claude.runs.find((run) => run.id === "b").tokens,
+        { entrada: 1, saida: 2, cache_leitura: 3, cache_escrita: 4 },
+      );
+
+      assert.equal(await store.backfillClaudeUsage(doStream), 0);
+      assert.deepEqual(lidos, ["b", "a"]);
+    }));
+
+  it("o custo de quem retomou a sessão é o que ela somou, não o acumulado que o Claude Code informa", () =>
+    silenced(async () => {
+      const store = await freshStore();
+      const rodar = (id, hora, tipo, session_id, total_cost_usd, retomou) =>
+        store.recordClaudeRun({
+          id,
+          projectId: "p1",
+          tipo,
+          data: `2026-10-20T${hora}:00:00.000Z`,
+          status: total_cost_usd === null ? "interrompida" : "sucesso",
+          session_id,
+          total_cost_usd,
+          ...(retomou ? { retomou } : {}),
+        });
+      await rodar("gerar", "10", "cliente", "site", 10, null);
+      await rodar("criticar", "11", "criticar", "critica", 2, null);
+      await rodar("refinar", "12", "refinar", "site", 14, "site");
+      // Parou antes do resultado: o que ela gastou entra no acumulado da seguinte.
+      await rodar("caiu", "13", "ajuste", "site", null, "site");
+      await rodar("ajuste", "14", "ajuste", "site", 15.5, "site");
+      // A sessão começou fora do painel: sem o anterior, vale o informado.
+      await rodar("de-fora", "15", "ajuste", "antiga", 3, "antiga");
+      // Informado menor que o anterior: o Claude Code não restaurou o acumulado.
+      await rodar("sem-acumulado", "16", "ajuste", "site", 0.8, "site");
+      assert.deepEqual(
+        (await store.listClaudeUsage("p1")).map((item) => [item.runId, item.costUsd]),
+        [
+          ["gerar", 10],
+          ["criticar", 2],
+          ["refinar", 4],
+          ["caiu", null],
+          ["ajuste", 1.5],
+          ["de-fora", 3],
+          ["sem-acumulado", 0.8],
+        ],
+      );
+      // A lista de execuções mostra o mesmo custo.
+      assert.equal((await store.claudeRunCosts("p1")).get("ajuste"), 1.5);
+    }));
+
+  it("o consumo gravado com o acumulado é recalculado uma vez na subida, com a sessão do registro da execução", () =>
+    silenced(async () => {
+      const entrada = (runId, hora, costUsd) => ({
+        runId,
+        at: `2026-10-20T${hora}:00:00.000Z`,
+        type: "ajuste",
+        status: "sucesso",
+        by: null,
+        costUsd,
+        tokens: null,
+        durationMs: null,
+        turns: null,
+        model: null,
+      });
+      await fs.writeFile(
+        dataFile,
+        JSON.stringify({
+          claude: {
+            projects: {},
+            queue: [],
+            runs: [
+              { id: "gerar", projectId: "p1", tipo: "cliente", status: "sucesso", session_id: "site", total_cost_usd: 10 },
+              { id: "a1", projectId: "p1", tipo: "ajuste", status: "sucesso", session_id: "site", retomou: "site", total_cost_usd: 13 },
+              { id: "a2", projectId: "p1", tipo: "ajuste", status: "sucesso", session_id: "site", retomou: "site", total_cost_usd: 17 },
+            ],
+            usage: { p1: [entrada("a2", "12", 17), entrada("gerar", "10", 10), entrada("a1", "11", 13), entrada("solta", "13", 1)] },
+          },
+        }),
+      );
+      const store = await freshStore();
+      assert.equal(await store.backfillClaudeUsage(() => null), 0);
+      const lista = await store.listClaudeUsage("p1");
+      assert.deepEqual(
+        lista.map((item) => [item.runId, item.costUsd, item.sessionCostUsd]),
+        [
+          ["gerar", 10, 10],
+          ["a1", 3, 13],
+          ["a2", 4, 17],
+          // Sem o registro da execução, não há sessão: fica como estava.
+          ["solta", 1, 1],
+        ],
+      );
+      assert.deepEqual((await readDisk()).claude.usage.p1, lista, "gravado em disco");
+
+      // Na subida seguinte, nada muda.
+      resetStoreForTests();
+      await store.backfillClaudeUsage(() => null);
+      assert.deepEqual(await store.listClaudeUsage("p1"), lista);
     }));
 });

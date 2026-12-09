@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { siteOfOtherCollections } from "./projects-helpers.js";
+import { duplicateCollections, siteOfOtherCollections } from "./projects-helpers.js";
 
 describe("siteOfOtherCollections", () => {
   const pastas = [
@@ -34,5 +34,33 @@ describe("siteOfOtherCollections", () => {
       terceira: [{ id: "recente", createdAt: "2026-09-12" }],
     });
     assert.equal(r[0]?.site.id, "recente");
+  });
+});
+
+describe("duplicateCollections", () => {
+  const coleta = (id, domain, receivedAt, hidden = false) => ({ id, domain, receivedAt, hidden });
+
+  it("a primeira coleta do domínio é a original; as seguintes, duplicadas", () => {
+    const r = duplicateCollections([
+      coleta("nova", "cliente.com.br", "2026-09-08T10:00:00.000Z"),
+      coleta("antiga", "cliente.com.br", "2026-09-04T10:00:00.000Z"),
+      coleta("outra", "outro.com.br", "2026-09-10T10:00:00.000Z"),
+      coleta("solta", null, "2026-09-01T10:00:00.000Z"),
+    ]);
+    assert.deepEqual(r, [true, false, false, false]);
+  });
+
+  it("a oculta não conta: a seguinte vira a original", () => {
+    const r = duplicateCollections([
+      coleta("incompleta", "cliente.com.br", "2026-09-04T10:00:00.000Z", true),
+      coleta("completa", "cliente.com.br", "2026-09-08T10:00:00.000Z"),
+    ]);
+    assert.deepEqual(r, [false, false]);
+  });
+
+  it("na mesma data, decide o id — e sempre a mesma", () => {
+    const mesma = "2026-09-04T10:00:00.000Z";
+    assert.deepEqual(duplicateCollections([coleta("b", "c.com.br", mesma), coleta("a", "c.com.br", mesma)]), [true, false]);
+    assert.deepEqual(duplicateCollections([coleta("a", "c.com.br", mesma), coleta("b", "c.com.br", mesma)]), [false, true]);
   });
 });

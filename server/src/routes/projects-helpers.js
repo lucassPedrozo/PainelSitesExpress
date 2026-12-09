@@ -1,4 +1,29 @@
 /**
+ * As coletas repetidas: quando um domínio tem mais de uma, a primeira que
+ * chegou é a original e as seguintes são duplicadas. As ocultas não contam —
+ * ocultar a primeira (a incompleta, a de teste) faz da seguinte a original.
+ * Na mesma data, decide o id, para a marca não pular de uma para a outra.
+ *
+ * @param {{ id: string, domain: string | null, receivedAt: string, hidden: boolean }[]} collections
+ * @returns {boolean[]} se cada coleta é duplicada, na mesma ordem
+ */
+export function duplicateCollections(collections) {
+  const chegada = (item) => Date.parse(item.receivedAt) || 0;
+  /** @type {Map<string, (typeof collections)[number]>} */
+  const original = new Map();
+  for (const item of collections) {
+    if (!item.domain || item.hidden) continue;
+    const atual = original.get(item.domain);
+    if (!atual || chegada(item) < chegada(atual) || (chegada(item) === chegada(atual) && item.id < atual.id)) {
+      original.set(item.domain, item);
+    }
+  }
+  return collections.map(
+    (item) => Boolean(item.domain) && !item.hidden && original.get(item.domain ?? "") !== item,
+  );
+}
+
+/**
  * O site do domínio que está em outra coleta. O cliente às vezes preenche o
  * formulário de novo, e cada envio vira uma pasta: o site fica registrado na
  * pasta em que foi gerado, e a outra continuava pedindo "Gerar" — como se o

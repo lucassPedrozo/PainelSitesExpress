@@ -3,7 +3,10 @@ import express, { Router } from "express";
 import { assertProjectId } from "../security/project-scope.js";
 import { activeEngineId } from "../engines/index.js";
 import { identityAllows, requirePermission } from "../security/permissions.js";
-import { MAX_ADJUST_ATTACHMENT_BYTES as MAX_BYTES_DO_ANEXO } from "../../../shared/claude-options.js";
+import {
+  MAX_ADJUST_ATTACHMENT_BYTES as MAX_BYTES_DO_ANEXO,
+  MAX_PROJECT_FILE_BYTES as MAX_BYTES_DO_ARQUIVO,
+} from "../../../shared/claude-options.js";
 import { servicoClaude } from "../engines/claude/service.js";
 
 /**
@@ -117,6 +120,21 @@ claudeRouter.get("/projects/:id/claude", async (req, res) => {
   res.json(await servicoClaude().detalhe(id(req)));
 });
 
+/**
+ * O que o Claude consumiu em todos os projetos desde `desde` (ISO; o começo do
+ * mês no fuso de quem olha) e a cotação do dólar. Só lê.
+ */
+claudeRouter.get("/claude/usage", async (req, res) => {
+  const desde = Date.parse(String(req.query.desde ?? ""));
+  if (!Number.isFinite(desde)) return res.status(400).json({ error: "Informe desde, uma data ISO." });
+  res.json(await servicoClaude().consumoDesde(new Date(desde).toISOString()));
+});
+
+/** O que o Claude consumiu no projeto (estimativa a preço de API) e a cotação do dólar. Só lê. */
+claudeRouter.get("/projects/:id/claude/usage", async (req, res) => {
+  res.json(await servicoClaude().consumo(id(req)));
+});
+
 /** O material do projeto, classificado, para a tela de geração. Só lê. */
 claudeRouter.get("/projects/:id/claude/material", async (req, res) => {
   res.json(await servicoClaude().material(id(req), { refresh: req.query.refresh === "1" }));
@@ -221,6 +239,32 @@ claudeRouter.delete("/projects/:id/claude/adjust/attachments", podeGerar, async 
 });
 
 /**
+ * Os arquivos do projeto: os que todo ajuste seguinte recebe, do motor ou de
+ * um site de repositório. Não usam o Claude.
+ */
+claudeRouter.get("/projects/:id/files-for-adjustments", async (req, res) => {
+  res.json(await servicoClaude().arquivosDoProjeto(id(req)));
+});
+
+/**
+ * Sobe um arquivo para os arquivos do projeto. O corpo é o arquivo cru; o
+ * caminho com que veio — numa pasta, a partir dela — vai em `?path=`.
+ */
+claudeRouter.put(
+  "/projects/:id/files-for-adjustments",
+  podeGerar,
+  express.raw({ type: () => true, limit: MAX_BYTES_DO_ARQUIVO }),
+  async (req, res) => {
+    res.status(201).json(await servicoClaude().guardarArquivoDoProjeto(id(req), { caminho: req.query.path, corpo: req.body }));
+  },
+);
+
+/** Tira um arquivo, ou uma pasta inteira (`?path=` com o caminho dela), dos arquivos do projeto. */
+claudeRouter.delete("/projects/:id/files-for-adjustments", podeGerar, async (req, res) => {
+  res.json(await servicoClaude().removerArquivoDoProjeto(id(req), { caminho: req.query.path }));
+});
+
+/**
  * "Continuar": põe na fila o passo que o motor indica para o site — continuar
  * uma etapa aberta, criticar ou refinar. CONSOME A ASSINATURA.
  */
@@ -239,6 +283,19 @@ claudeRouter.post("/projects/:id/claude/approve", podeGerar, confirmado, async (
  */
 claudeRouter.post("/projects/:id/claude/route", podeGerar, confirmado, async (req, res) => {
   res.status(201).json(await servicoClaude().escolherRota(id(req), req.body?.rota, autor(req)));
+});
+
+/**
+ * O site parou abaixo da nota mínima, no limite de rodadas: acrescenta rodadas
+ * (`rodadas`: de 1 a 4) e põe o refino na fila. CONSOME A ASSINATURA.
+ */
+claudeRouter.post("/projects/:id/claude/rounds", podeGerar, confirmado, async (req, res) => {
+  res.status(201).json(await servicoClaude().pedirMaisRodadas(id(req), req.body ?? {}, autor(req)));
+});
+
+/** O site parou abaixo da nota mínima: a pessoa manda entregá-lo como está. Não usa o Claude. */
+claudeRouter.post("/projects/:id/claude/accept", podeGerar, async (req, res) => {
+  res.status(201).json(await servicoClaude().aceitarSite(id(req), autor(req)));
 });
 
 /** Fecha como falha a etapa que ficou aberta. */
@@ -327,6 +384,14 @@ claudeRouter.get("/projects/:id/edits/version", async (req, res) => {
  */
 claudeRouter.post("/projects/:id/edits", podeGerar, requirePermission("publicar"), confirmado, async (req, res) => {
   res.status(201).json(await servicoClaude().pedirEdicao(id(req), req.body ?? {}, { quem: req.identity?.name ?? null }));
+});
+
+/**
+ * Roda de novo um ajuste que não foi enviado, com o mesmo pedido e os mesmos
+ * anexos. CONSOME A ASSINATURA, e pede as mesmas permissões do pedido.
+ */
+claudeRouter.post("/projects/:id/edits/:editId/retry", podeGerar, requirePermission("publicar"), confirmado, async (req, res) => {
+  res.status(201).json(await servicoClaude().repetirEdicao(id(req), String(req.params.editId), { quem: req.identity?.name ?? null }));
 });
 
 /** Sobe uma imagem para o próximo pedido de ajuste do site de repositório. Não usa o Claude. */

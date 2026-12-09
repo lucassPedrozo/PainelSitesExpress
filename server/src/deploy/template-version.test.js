@@ -23,8 +23,18 @@ import {
  * subir a da área de aprovação faria o painel regravar sozinho o workflow de
  * todos os repositórios com área, um commit e um build em cada. As prévias
  * pegam o script novo quando a área de um site for configurada de novo.
+ *
+ * 14/6: o workflow de build deixou de guardar o site construído como artefato
+ * (ninguém o usava, e a cota cheia do Actions deixava o commit vermelho com o
+ * build aprovado). O da área de aprovação nunca guardou: a versão dele fica.
+ *
+ * 15/6: a assinatura passou a valer também como imagem sem link (um arquivo
+ * do site com "joinvix" no nome, ou a Joinvix no alt). Um site com a logo
+ * assim no rodapé recebia a faixa por cima, e ficava com duas. Pela mesma
+ * decisão do 13/6, só a versão do deploy subiu: a área de aprovação de um site
+ * pega o script novo quando ela é publicada de novo pelo painel.
  */
-const GRAVADO = { versao: "13/6", conteudo: "71b0bd1e7a4ea295" };
+const GRAVADO = { versao: "15/6", conteudo: "561b500bf93f2474" };
 
 const conteudoAtual = () => {
   const arquivos = [

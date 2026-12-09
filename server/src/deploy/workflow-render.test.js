@@ -121,6 +121,18 @@ test('o envio por FTP usa a pasta detectada, e não um caminho fixo', () => {
   assert.equal(upload.with?.['server-dir'], '${{ steps.config.outputs.server-dir }}')
 })
 
+test('nenhum workflow do painel guarda o build como artefato', () => {
+  // O build guardado não era usado por ninguém e enchia a cota do Actions:
+  // cheia, ela deixava o commit vermelho com o build aprovado.
+  const devAreaTemplate = read('workflows/dev-area-via-ftp.yml')
+  for (const [name, template] of [['build', buildTemplate], ['deploy', deployTemplate], ['dev-area', devAreaTemplate]]) {
+    assert.equal(template.includes('actions/upload-artifact'), false, name)
+  }
+  const document = parse(renderWorkflow(buildTemplate, scripts, { branch: 'main' }))
+  const job = Object.values(document.jobs)[0]
+  assert.equal(job.steps.at(-1).name, 'Ensure Joinvix signature')
+})
+
 test('nenhum host de hospedagem fica fixo no template de deploy', () => {
   assert.equal(/^\s+server:\s*[a-z0-9][a-z0-9.-]*\.[a-z]{2,}\s*$/mi.test(deployTemplate), false)
 })

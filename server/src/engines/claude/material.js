@@ -51,6 +51,13 @@ export const LIMITES_DO_MATERIAL = Object.freeze({
 });
 
 export const ARQUIVO_DAS_INFORMACOES = "informacoes-do-site.txt";
+/**
+ * O texto de informações vem do projeto da outra ferramenta (o prompt com que o site anterior foi feito), e não do
+ * cliente. Em dezembro de 2026 frases dele chegavam ao site como fato sem estarem no formulário. O aviso vai na
+ * primeira linha do arquivo, que é o que o agente do briefing lê antes de tudo.
+ */
+export const AVISO_DAS_INFORMACOES =
+  '[Plano de outra ferramenta, escrito para gerar um site anterior, e não pelo cliente. Fatos daqui só valem se também estiverem no formulário ou nos outros arquivos do cliente; os demais entram no briefing marcados como "a confirmar", e não chegam ao site.]';
 const PASTA_DAS_FOTOS_DE_BANCO = "fotos-de-banco";
 
 const megas = (bytes) => `${Math.round(bytes / MB)} MB`;
@@ -521,7 +528,7 @@ ${aberto.texto}
   try {
     if (informacoes.trim()) {
       await gravar(
-        Readable.from([Buffer.from(`${informacoes.trim()}\n`, "utf8")]),
+        Readable.from([Buffer.from(`${AVISO_DAS_INFORMACOES}\n\n${informacoes.trim()}\n`, "utf8")]),
         destinoDe([], ARQUIVO_DAS_INFORMACOES),
         ARQUIVO_DAS_INFORMACOES,
       );

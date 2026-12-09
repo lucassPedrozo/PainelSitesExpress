@@ -172,7 +172,7 @@ export function criarFormatador({ raiz = "" } = {}) {
     if (ev.type === "result") {
       const custo =
         typeof ev.total_cost_usd === "number"
-          ? ` · estimativa do Claude Code: US$ ${ev.total_cost_usd.toFixed(4)} (o consumo sai da assinatura)`
+          ? ` · estimativa do Claude Code para a sessão até aqui: US$ ${ev.total_cost_usd.toFixed(4)} (o consumo sai da assinatura)`
           : "";
       const resumo = `${duracao(Number(ev.duration_ms ?? 0))} · ${ev.num_turns ?? "?"} turnos${custo}`;
       return [
@@ -235,3 +235,51 @@ export function criarFiltro({ pastas = [], segredos = [] } = {}) {
  */
 export const filtrarLegiveis = (legiveis, filtro) =>
   legiveis.map((linha) => ({ tipo: linha.tipo, texto: filtro(linha.texto) }));
+
+/**
+ * @typedef {{ entrada: number, saida: number, cache_leitura: number, cache_escrita: number }} Tokens
+ *   `saida` já inclui o raciocínio; `cache_leitura` é o contexto reaproveitado
+ *   de uma volta para a outra, o grosso do volume e o mais barato.
+ */
+
+/**
+ * Os tokens que o evento `result` do claude informa, no formato do registro
+ * de execução. `null` quando o evento não traz o `usage`.
+ *
+ * @param {any} resultado
+ * @returns {Tokens | null}
+ */
+export function tokensDoResultado(resultado) {
+  const uso = resultado?.usage;
+  if (!uso || typeof uso !== "object") return null;
+  const n = (valor) => (Number.isFinite(valor) && valor > 0 ? Math.round(valor) : 0);
+  return {
+    entrada: n(uso.input_tokens),
+    saida: n(uso.output_tokens),
+    cache_leitura: n(uso.cache_read_input_tokens),
+    cache_escrita: n(uso.cache_creation_input_tokens),
+  };
+}
+
+/**
+ * O último evento `result` de um stream gravado em disco, procurado só no fim
+ * do arquivo: é a última coisa que o claude escreve, e os streams de uma
+ * geração passam de 60 MB.
+ *
+ * @param {string} texto o fim do arquivo
+ * @returns {any | null}
+ */
+export function resultadoNoFimDoStream(texto) {
+  const linhas = texto.split("\n");
+  for (let i = linhas.length - 1; i >= 0; i -= 1) {
+    const linha = linhas[i].trim();
+    if (!linha.includes('"type":"result"')) continue;
+    try {
+      const ev = JSON.parse(linha);
+      if (ev?.type === "result") return ev;
+    } catch {
+      // a primeira linha do trecho pode ter vindo partida
+    }
+  }
+  return null;
+}

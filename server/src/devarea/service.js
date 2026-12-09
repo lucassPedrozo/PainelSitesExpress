@@ -8,6 +8,7 @@ import { listGenerations, setGenerationAgent, setGenerationDevArea } from "../st
 import { listPublications } from "../store/publications.js";
 import { deleteFile, listWorkflowFiles } from "../deploy/github/contents.js";
 import {
+  compareCommits,
   getFailedJobLog,
   getRunProgress,
   listRepos,
@@ -53,13 +54,14 @@ const CLOCK_SKEW_MS = 60_000;
 /**
  * @typedef {{ at: string, status: "pending" | "success" | "failure" | "unknown",
  *   runUrl: string | null, sha: string | null,
+ *   event?: string | null, finishedAt?: string | null,
  *   progress?: { total: number, done: number, current: string | null } | null }} DevRun
  * @typedef {{ state: string, slug?: string | null, url?: string | null,
  *   repoFullName?: string | null, branch?: string | null,
  *   templateVersion?: string | null, configuredAt?: string | null,
  *   lastRun?: DevRun | null, publishedSha?: string | null,
  *   publishedAt?: string | null, checkedAt?: string | null,
- *   detail?: string | null }} DevArea
+ *   supersededSha?: string | null, detail?: string | null }} DevArea
  */
 
 /* ------------------------------------------------------------------ *
@@ -177,7 +179,7 @@ export function joinsAutomatically(generation, repoFullName, productionRepos) {
  * fila do workflow descartou quando chegaram vários pushes juntos.
  *
  * @param {Array<{ status?: string, conclusion?: string | null, created_at?: string,
- *   html_url?: string, head_sha?: string }>} runs
+ *   updated_at?: string, html_url?: string, head_sha?: string, event?: string }>} runs
  * @returns {DevRun | null}
  */
 export function latestDevRun(runs) {
@@ -195,22 +197,62 @@ export function latestDevRun(runs) {
     status,
     runUrl: ultima.html_url ?? null,
     sha: ultima.head_sha ?? null,
+    event: ultima.event ?? null,
+    // Concluída, a última mudança da execução é o fim dela: o histórico de
+    // execuções mede a duração por aqui.
+    finishedAt: status === "pending" ? null : (ultima.updated_at ?? null),
   };
 }
 
 /**
+ * A execução que vale entre a que o GitHub listou agora e a que o painel já
+ * tinha guardado. A listagem nunca faz o painel voltar no tempo: o GitHub
+ * apaga execuções (em 17/11/2026 sumiram as de dez dias da organização
+ * inteira) e, sem esta regra, a mais nova que sobrou — de semanas antes —
+ * virava "a última", com um commit que não bate com o da pasta, e o projeto
+ * ficava "publicando" para sempre. A guardada vale só concluída e com
+ * endereço: a "pendente" sem execução ainda espera a listagem.
+ *
+ * @param {DevRun | null} listed
+ * @param {DevRun | null} stored
+ * @returns {DevRun | null}
+ */
+export function newestDevRun(listed, stored) {
+  if (!stored?.runUrl || stored.status === "pending") return listed;
+  if (!listed || time(listed.at) < time(stored.at)) return stored;
+  return listed;
+}
+
+/**
  * O estado a partir da execução e do que já foi conferido no ar.
+ * `supersededSha`: o commit de uma execução que a pasta já passou — ela tem
+ * uma versão mais nova que o contém.
  *
  * @param {DevRun | null} lastRun
  * @param {string | null | undefined} publishedSha
+ * @param {string | null | undefined} [supersededSha]
  */
-export function devAreaStateOf(lastRun, publishedSha) {
+export function devAreaStateOf(lastRun, publishedSha, supersededSha = null) {
   if (lastRun?.status === "failure" || lastRun?.status === "unknown") return "failed";
   if (lastRun?.status === "pending") return "publishing";
   if (lastRun?.status === "success") {
-    return lastRun.sha && lastRun.sha === publishedSha ? "live" : "publishing";
+    if (!lastRun.sha) return "publishing";
+    return lastRun.sha === publishedSha || lastRun.sha === supersededSha ? "live" : "publishing";
   }
   return publishedSha ? "live" : "publishing";
+}
+
+/**
+ * O que dizer quando a pasta abre com outro commit que não o da execução.
+ * `relation` é como o commit da pasta está em relação ao da execução.
+ *
+ * @param {"ahead" | "behind" | "identical" | "diverged" | null} relation
+ * @param {string | null} folderSha
+ */
+export function folderMismatchDetail(relation, folderSha) {
+  if (relation === "behind") return "A pasta ainda mostra a versão anterior do site.";
+  if (!folderSha) return "A pasta não diz qual versão do site tem.";
+  return `A pasta mostra outra versão do site (commit ${folderSha.slice(0, 7)}).`;
 }
 
 /**
@@ -289,6 +331,17 @@ async function runProgressOf(owner, repo, runUrl) {
   try {
     return await getRunProgress(githubConfig(), { owner, repo, runId });
   } catch {
+    return null;
+  }
+}
+
+/** Como o commit da pasta está em relação ao da execução; `null` sem saber. */
+async function folderRelationOf(owner, repo, runSha, folderSha) {
+  if (!runSha || !folderSha) return null;
+  try {
+    return await compareCommits(githubConfig(), { owner, repo, base: runSha, head: folderSha });
+  } catch (err) {
+    console.warn(`[area-dev] não comparou commits em ${owner}/${repo}:`, err instanceof Error ? err.message : err);
     return null;
   }
 }
@@ -454,11 +507,11 @@ async function syncDevArea(projectId, generation, { force = false } = {}) {
     workflowFile: DEV_AREA_WORKFLOW_FILE,
     perPage: 10,
   });
-  let lastRun = latestDevRun(runs);
+  const atual = area.lastRun ?? null;
+  let lastRun = newestDevRun(latestDevRun(runs), atual);
 
   // Recém-configurado e a execução ainda não apareceu: segue "publicando"
   // até desistir.
-  const atual = area.lastRun ?? null;
   const aindaSemExecucao =
     atual?.status === "pending" &&
     !atual.runUrl &&
@@ -475,27 +528,44 @@ async function syncDevArea(projectId, generation, { force = false } = {}) {
     lastRun = { ...lastRun, progress: await runProgressOf(owner, repo, lastRun.runUrl) };
   }
 
+  /** @type {Record<string, any>} */
   const patch = { lastRun: lastRun ?? atual };
   let probe = null;
+  const superada = Boolean(lastRun?.sha && lastRun.sha === area.supersededSha);
   const precisaConferir =
     lastRun?.status === "success" &&
     (force ||
-      lastRun.sha !== area.publishedSha ||
+      (lastRun.sha !== area.publishedSha && !superada) ||
       Date.now() - time(area.checkedAt) > RECHECK_MS);
 
   if (precisaConferir) {
     const sonda = await probeDevArea(area.url);
     patch.checkedAt = sonda.checkedAt;
-    if (sonda.state === "alive" && sonda.sha && sonda.sha === lastRun?.sha) {
-      patch.publishedSha = sonda.sha;
-      if (sonda.sha !== area.publishedSha) patch.publishedAt = sonda.checkedAt;
+    const publicado = (sha) => {
+      patch.publishedSha = sha;
+      if (sha !== area.publishedSha) patch.publishedAt = sonda.checkedAt;
       patch.detail = null;
       probe = sonda;
+    };
+    if (sonda.state === "alive" && sonda.sha && sonda.sha === lastRun?.sha) {
+      publicado(sonda.sha);
     } else if (sonda.state === "alive") {
-      // Abre, mas com outro commit: o cache do servidor ou um envio que não
-      // terminou. A próxima conferência resolve.
-      patch.detail = "A pasta ainda mostra a versão anterior do site.";
-      if (area.publishedSha) probe = sonda;
+      // Abre com outro commit. Mais novo e contendo o da execução, a pasta já
+      // passou dela — só o `joinvix-build.json` do workflow põe commit lá —,
+      // e a execução que a publicou é que não aparece mais no GitHub. Mais
+      // velho, é o cache do servidor ou um envio que não terminou, e a próxima
+      // conferência resolve.
+      const relacao =
+        superada && sonda.sha === area.publishedSha
+          ? "ahead"
+          : await folderRelationOf(owner, repo, lastRun?.sha ?? null, sonda.sha);
+      if (relacao === "ahead" && sonda.sha) {
+        publicado(sonda.sha);
+        patch.supersededSha = lastRun?.sha ?? null;
+      } else {
+        patch.detail = folderMismatchDetail(relacao, sonda.sha);
+        if (area.publishedSha) probe = sonda;
+      }
     } else {
       patch.detail = sonda.detail;
       probe = sonda;
@@ -509,7 +579,23 @@ async function syncDevArea(projectId, generation, { force = false } = {}) {
     patch.detail = jaLido ? area.detail : await failureReasonOf(owner, repo, lastRun.runUrl);
   }
 
-  patch.state = devAreaStateOf(patch.lastRun ?? null, patch.publishedSha ?? area.publishedSha);
+  patch.state = devAreaStateOf(
+    patch.lastRun ?? null,
+    patch.publishedSha ?? area.publishedSha,
+    patch.supersededSha ?? area.supersededSha,
+  );
+  // Concluída no GitHub e a pasta sem confirmar por tempo demais: não é mais
+  // "publicando" — o cartão contaria horas a fio. A conferência continua a
+  // cada passada, e a pasta certa volta o estado para "no ar".
+  if (
+    patch.state === "publishing" &&
+    patch.lastRun?.status === "success" &&
+    Date.now() - time(patch.lastRun.at) > GIVE_UP_MS
+  ) {
+    patch.state = "failed";
+    // A conferência desta passada sempre deixa o motivo em `patch.detail`.
+    patch.detail = `O GitHub concluiu a publicação, mas a pasta não confirmou esta versão. ${patch.detail ?? ""}`.trim();
+  }
   return setGenerationDevArea(projectId, generation.id, patch, probe);
 }
 

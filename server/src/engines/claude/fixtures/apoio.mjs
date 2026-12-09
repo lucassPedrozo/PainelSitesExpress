@@ -26,7 +26,7 @@ export const CONTRATO = {
   permitir_no_briefing: ['Edit(./clientes/{pasta}/**)'],
   negar: ['Bash(rm *)', 'Bash(git *)', 'Bash(curl *)', 'Bash(cat *)', 'Bash(grep *)', 'Bash(ls *)', 'Read(//**/.env)'],
   variaveis_removidas: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'],
-  variaveis_definidas: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
+  variaveis_definidas: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', BASH_DEFAULT_TIMEOUT_MS: '900000', BASH_MAX_TIMEOUT_MS: '1800000' },
   esforco: { criacao: 'high', ajuste: 'high', briefing: 'high' },
   cancelamento_espera_ms: 8000,
 }

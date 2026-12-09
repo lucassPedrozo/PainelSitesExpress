@@ -97,6 +97,7 @@ const novoServico = (extras = {}) =>
     }),
     validar: async () => controle.validacao,
     log: () => undefined,
+    cotacao: async () => ({ brlPerUsd: 5, source: "settings", at: "2026-10-23T12:00:00.000Z" }),
   });
 
 let servico = novoServico();
@@ -324,6 +325,58 @@ describe("motor Claude — nada que custa acontece por acaso", () => {
     assert.equal((await call(`/api/projects/${vazio}/claude/metrics`)).status, 404);
     assert.equal((await call(`/api/projects/${projectId}/claude/metrics`)).status, 404);
   });
+
+  it("o consumo do projeto: vale também sem pasta no motor, e só lê", async () => {
+    const vinculado = await novoProjeto("so-ajustes.com.br", {});
+    const antes = chamadas().length;
+    assert.deepEqual((await call(`/api/projects/${vinculado}/claude/usage`)).body, {
+      entries: [],
+      exchange: { brlPerUsd: 5, source: "settings", at: "2026-10-23T12:00:00.000Z" },
+    });
+    // Um ajuste no repositório de um site que nunca passou pelo motor.
+    await registro.recordClaudeRun({
+      id: "edicao-consumo",
+      projectId: vinculado,
+      data: "2026-10-20T15:00:00.000Z",
+      tipo: "edicao",
+      status: "sucesso",
+      total_cost_usd: 0.89,
+      tokens: { entrada: 22, saida: 20291, cache_leitura: 326508, cache_escrita: 52483 },
+      duracao_ms: 241_391,
+      turnos: 20,
+    });
+    const { status, body } = await call(`/api/projects/${vinculado}/claude/usage`);
+    assert.equal(status, 200);
+    assert.deepEqual(
+      body.entries.map((item) => [item.runId, item.type, item.costUsd, item.tokens]),
+      [["edicao-consumo", "edicao", 0.89, { input: 22, output: 20291, cacheRead: 326508, cacheWrite: 52483 }]],
+    );
+    assert.equal(chamadas().length, antes, "o claude não roda");
+  });
+
+  it("o consumo do mês, de todos os projetos: desde o instante pedido, e só lê", async () => {
+    const um = await novoProjeto("mes-um.com.br", {});
+    const dois = await novoProjeto("mes-dois.com.br", {});
+    const rodar = (id, projectId, data, total_cost_usd) =>
+      registro.recordClaudeRun({ id, projectId, data, tipo: "edicao", status: "sucesso", total_cost_usd });
+    await rodar("mes-antes", um, "2026-09-30T23:00:00.000Z", 9);
+    await rodar("mes-a", um, "2026-10-02T12:00:00.000Z", 1.5);
+    await rodar("mes-b", dois, "2026-10-01T03:00:00.000Z", 2);
+    const antes = chamadas().length;
+
+    const { status, body } = await call(`/api/claude/usage?desde=${encodeURIComponent("2026-10-01T03:00:00.000Z")}`);
+    assert.equal(status, 200);
+    assert.deepEqual(
+      body.entries.filter((item) => item.runId.startsWith("mes-")).map((item) => [item.runId, item.projectId, item.costUsd]),
+      [
+        ["mes-b", dois, 2],
+        ["mes-a", um, 1.5],
+      ],
+    );
+    assert.equal(body.exchange.brlPerUsd, 5);
+    assert.equal((await call("/api/claude/usage")).status, 400);
+    assert.equal(chamadas().length, antes, "o claude não roda");
+  });
 });
 
 describe("motor Claude — na tela de Configurações", () => {
@@ -376,14 +429,14 @@ describe("motor Claude — na tela de Configurações", () => {
     const secao = body.sections.find((section) => section.id === "claude");
     assert.deepEqual(
       secao.fields.map((campo) => campo.key),
-      ["CLAUDE_ENABLE_GENERATION", "CLAUDE_MODEL", "CLAUDE_REASONING_EFFORT", "CLAUDE_REVIEW_ROUNDS", "CLAUDE_PARALLEL_SITES", "CLAUDE_PARALLEL_ADJUSTMENTS", "CLAUDE_ART_DIRECTION", "CLAUDE_MOTION", "CLAUDE_HUMAN_APPROVAL", "CLAUDE_BIN", "CLAUDE_BROWSER_PATH"],
+      ["CLAUDE_ENABLE_GENERATION", "CLAUDE_MODEL", "CLAUDE_REASONING_EFFORT", "CLAUDE_REVIEW_ROUNDS", "CLAUDE_PARALLEL_SITES", "CLAUDE_PARALLEL_ADJUSTMENTS", "CLAUDE_ART_DIRECTION", "CLAUDE_MOTION", "CLAUDE_HUMAN_APPROVAL", "CLAUDE_BIN", "CLAUDE_BROWSER_PATH", "CLAUDE_USD_BRL"],
     );
     // Vale na hora: o serviço relê a configuração a cada uso.
     assert.ok(secao.fields.every((campo) => campo.restart === false));
     // As escolhas do pipeline são listas fechadas, com o padrão do motor na frente.
     const opcoesDe = (chave) => secao.fields.find((campo) => campo.key === chave).options.map((opcao) => opcao.value);
     assert.deepEqual(opcoesDe("CLAUDE_REASONING_EFFORT"), ["", "low", "medium", "high", "xhigh", "max"]);
-    assert.deepEqual(opcoesDe("CLAUDE_REVIEW_ROUNDS"), ["", "1", "2", "3", "4"]);
+    assert.deepEqual(opcoesDe("CLAUDE_REVIEW_ROUNDS"), ["", "1", "2", "3", "4", "5", "6", "7", "8"]);
     assert.deepEqual(opcoesDe("CLAUDE_ART_DIRECTION"), ["", "sobria", "autoral", "ousada"]);
     assert.deepEqual(opcoesDe("CLAUDE_MOTION"), ["", "discreto", "expressivo", "cinematografico"]);
   });
@@ -518,7 +571,9 @@ describe("motor Claude — do briefing ao ajuste, pelo painel", () => {
       "material/informacoes.txt",
       "material/outras/fachada-da-loja-2.jpg",
     ], "zip aberto, vídeo de fora, fotos com nome de site e sem repetição");
-    assert.equal(fs.readFileSync(noTrabalho("clientes", pasta, "material", "informacoes-do-site.txt"), "utf8"), "Estúdio Raiz. Av. Central, 45, Vitória.\n");
+    const informacoes = fs.readFileSync(noTrabalho("clientes", pasta, "material", "informacoes-do-site.txt"), "utf8");
+    assert.match(informacoes, /^\[Plano de outra ferramenta/, "o texto da outra ferramenta chega marcado como plano, e não como fala do cliente");
+    assert.ok(informacoes.endsWith("\n\nEstúdio Raiz. Av. Central, 45, Vitória.\n"));
     assert.deepEqual(fs.readdirSync(path.join(caminhos.dados, "entrada")), [], "nada sobra da montagem da cópia");
 
     // O pedido foi pelo stdin, com a frase do runbook; o claude rodou da pasta de trabalho.
@@ -627,7 +682,7 @@ describe("motor Claude — do briefing ao ajuste, pelo painel", () => {
 
   it("ajustar: retoma a sessão do site, e a versão nova fica registrada no mesmo site", { timeout: 90_000 }, async () => {
     assert.equal((await call(`/api/projects/${projectId}/claude/adjust`, { method: "POST", json: { confirm: true, pedido: "   " } })).status, 400);
-    const longo = await call(`/api/projects/${projectId}/claude/adjust`, { method: "POST", json: { confirm: true, pedido: "x".repeat(4001) } });
+    const longo = await call(`/api/projects/${projectId}/claude/adjust`, { method: "POST", json: { confirm: true, pedido: "x".repeat(20_001) } });
     assert.equal(longo.status, 400);
 
     const [antes] = (await listGenerations())[projectId];
@@ -654,6 +709,17 @@ describe("motor Claude — do briefing ao ajuste, pelo painel", () => {
     const dirAnexos = noTrabalho("projects", pasta, ".session", "anexos");
     assert.deepEqual(fs.readdirSync(path.join(dirAnexos, captura.body.draft)).sort(), ["01-captura-de-tela-topo.png", "02-logo-nova.png"]);
 
+    // Além de imagem: PDF pelo conteúdo, texto e SVG pela extensão — desde que sejam texto de verdade.
+    const pdf = await subir({ name: "Cardápio.pdf" }, Buffer.from("%PDF-1.7\n1 0 obj\n"));
+    assert.deepEqual([pdf.status, pdf.body.file], [201, "01-cardapio.pdf"]);
+    const md = await subir({ name: "Textos novos.MD", draft: pdf.body.draft }, Buffer.from("# Sobre\nTexto novo."));
+    assert.deepEqual([md.status, md.body.file], [201, "02-textos-novos.md"]);
+    const svg = await subir({ name: "logo.svg", draft: pdf.body.draft }, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h1"/></svg>'));
+    assert.deepEqual([svg.status, svg.body.file], [201, "03-logo.svg"]);
+    assert.equal((await subir({ name: "ativo.svg", draft: pdf.body.draft }, Buffer.from('<svg onload="alert(1)"></svg>'))).status, 415, "SVG com script não entra");
+    assert.equal((await subir({ name: "dados.txt", draft: pdf.body.draft }, Buffer.from([0x00, 0x01, 0x02, 0x03]))).status, 415, "binário com nome de texto não entra");
+    assert.equal((await subir({ name: "programa.exe", draft: pdf.body.draft }, Buffer.from("MZ\x90\x00"))).status, 415);
+
     // Imagem que não está no painel: o pedido é recusado antes de entrar na fila.
     const semImagem = await call(`/api/projects/${projectId}/claude/adjust`, {
       method: "POST",
@@ -662,11 +728,27 @@ describe("motor Claude — do briefing ao ajuste, pelo painel", () => {
     assert.equal(semImagem.status, 400);
     assert.equal(fs.existsSync(path.join(dirAnexos, "pendente.json")), false);
 
+    // Os arquivos do projeto: uma pasta inteira, que fica para todos os ajustes.
+    const enviarAoProjeto = (caminho, corpo, como = "admin") =>
+      fetch(`${base}/api/projects/${projectId}/files-for-adjustments?${new URLSearchParams({ path: caminho })}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream", ...(sessoes[como] ? { Cookie: sessoes[como] } : {}) },
+        body: corpo,
+      }).then(async (resposta) => ({ status: resposta.status, body: await resposta.json().catch(() => null) }));
+    assert.equal((await enviarAoProjeto("Fotos/Fachada.png", png, "organiza")).status, 403, "enviar pede a permissão de gerar");
+    const fachada = await enviarAoProjeto("Fotos novas/Fachada.png", png);
+    assert.equal(fachada.status, 201, JSON.stringify(fachada.body));
+    assert.deepEqual(fachada.body.files.map((arquivo) => arquivo.path), ["fotos-novas/fachada.png"]);
+    assert.equal((await enviarAoProjeto("Fotos novas/nota.png", Buffer.from("não é imagem"))).status, 415);
+    const doProjeto = await call(`/api/projects/${projectId}/files-for-adjustments`);
+    assert.deepEqual(doProjeto.body.files.map((arquivo) => [arquivo.path, arquivo.original, arquivo.isNew]), [["fotos-novas/fachada.png", "Fotos novas/Fachada.png", true]]);
+
     const pedido = await call(`/api/projects/${projectId}/claude/adjust`, {
       method: "POST",
       json: {
         confirm: true,
         pedido: "troque a descrição dos serviços",
+        livre: true,
         anexos: {
           draft: captura.body.draft,
           items: [
@@ -686,6 +768,20 @@ describe("motor Claude — do briefing ao ajuste, pelo painel", () => {
         { arquivo: "02-logo-nova.png", nome: "logo nova.jpg", usar: true },
       ],
     });
+    // O texto inteiro e a escolha de ajuste livre ficam para o motor, fora da linha de comando.
+    assert.deepEqual(JSON.parse(fs.readFileSync(noTrabalho("projects", pasta, ".session", "pedido-pendente.json"), "utf8")), {
+      pedido: "troque a descrição dos serviços",
+      livre: true,
+    });
+    // Os arquivos do projeto vão para a pasta do site, com a lista que o motor lê; entregues, deixam de ser novos.
+    const sessao = noTrabalho("projects", pasta, ".session");
+    assert.ok(fs.existsSync(path.join(sessao, "arquivos-do-projeto", "fotos-novas", "fachada.png")));
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(sessao, "arquivos-do-projeto.json"), "utf8")).arquivos, [
+      { caminho: "fotos-novas/fachada.png", nome: "Fotos novas/Fachada.png", tamanho: png.length, tipo: "png", novo: true },
+    ]);
+    assert.equal((await call(`/api/projects/${projectId}/files-for-adjustments`)).body.files[0].isNew, false);
+    const tirada = await call(`/api/projects/${projectId}/files-for-adjustments?path=${encodeURIComponent("Fotos novas")}`, { method: "DELETE" });
+    assert.deepEqual([tirada.status, tirada.body], [200, { removed: 1 }]);
 
     // Enquanto roda, a tela acompanha por consulta com cursor.
     const d = await esperarFim(projectId, anterior);
@@ -812,6 +908,12 @@ describe("motor Claude — do briefing ao ajuste, pelo painel", () => {
 
     const tela = await call(`/api/projects/${projectId}/claude/images/telas?path=desktop-topo.png`);
     assert.deepEqual([tela.status, tela.type, tela.body.subarray(1, 4).toString()], [200, "image/png", "PNG"]);
+    // A versão de cada tela é a do arquivo: fotografada de novo com o mesmo nome, o endereço muda.
+    const arquivoDaTela = noTrabalho("projects", pasta, ".session", "telas", "desktop-topo.png");
+    assert.deepEqual((await detalhe(projectId)).site.telasVersoes, { "desktop-topo.png": Math.round(fs.statSync(arquivoDaTela).mtimeMs) });
+    const depois = new Date(Date.now() + 60_000);
+    fs.utimesSync(arquivoDaTela, depois, depois);
+    assert.equal((await detalhe(projectId)).site.telasVersoes["desktop-topo.png"], Math.round(fs.statSync(arquivoDaTela).mtimeMs));
     const foto = await call(`/api/projects/${projectId}/claude/images/material?path=${encodeURIComponent("material/fotos/fachada-da-loja.jpg")}`);
     assert.deepEqual([foto.status, foto.type, foto.body.toString()], [200, "image/jpeg", "bytes-de-uma-foto"]);
 
@@ -884,6 +986,41 @@ describe("motor Claude — do briefing ao ajuste, pelo painel", () => {
       return lista.length === 2 ? lista : null;
     });
     assert.deepEqual(sites.map((site) => site.claudeSlug), [pasta, `${pasta}-2`]);
+  });
+
+  it("parado abaixo da nota: o site espera uma pessoa, que pede mais rodadas ou manda entregar como está", { timeout: 120_000 }, async () => {
+    const slug = `${pasta}-2`;
+    // O limite de rodadas chegou e a última crítica não deu a nota mínima: nada pela frente, e nada entregue.
+    doMotor.projetos[slug] = { entregue: false, fase: "abaixo_da_nota" };
+    let d = await detalhe(projectId);
+    assert.deepEqual([d.site.abaixoDaNota, d.site.entregue, d.site.proximo, d.site.notaMinima], [true, false, null, 9]);
+    assert.equal((await call(`/api/projects/${projectId}/claude/continue`, { method: "POST", json: { confirm: true } })).status, 409);
+
+    // Mais rodadas consome a assinatura: pede a confirmação, respeita a trava e confere a quantidade.
+    assert.equal((await call(`/api/projects/${projectId}/claude/rounds`, { method: "POST", json: {} })).status, 428);
+    assert.equal((await call(`/api/projects/${projectId}/claude/rounds`, { method: "POST", json: { confirm: true, rodadas: 9 } })).status, 400);
+    controle.trava = false;
+    assert.equal((await call(`/api/projects/${projectId}/claude/rounds`, { method: "POST", json: { confirm: true } })).status, 423);
+    assert.equal(doMotor.projetos[slug].fase, "abaixo_da_nota", "com a trava desligada o limite não sobe");
+    controle.trava = true;
+    controle.cenario = "ok";
+    const anterior = d.project.lastRun.id;
+    const mais = await call(`/api/projects/${projectId}/claude/rounds`, { method: "POST", json: { confirm: true, rodadas: 2 } });
+    assert.deepEqual([mais.status, mais.body.item.frase, mais.body.site.abaixoDaNota], [201, `refine o site ${slug}`, false]);
+    d = await esperarFim(projectId, anterior);
+    assert.deepEqual([d.project.lastRun.type, d.project.site.belowScore], ["refinar", false]);
+
+    // Entregar como está não usa o Claude: o site passa a ser um site entregue como os outros.
+    assert.equal((await call(`/api/projects/${projectId}/claude/accept`, { method: "POST", json: {} })).status, 409);
+    doMotor.projetos[slug] = { entregue: false, fase: "abaixo_da_nota" };
+    await call(`/api/projects/${projectId}/claude/abort`, { method: "POST", json: {} });
+    doMotor.projetos[slug] = { entregue: false, fase: "abaixo_da_nota" };
+    assert.equal((await detalhe(projectId)).site.abaixoDaNota, true);
+    const aceito = await call(`/api/projects/${projectId}/claude/accept`, { method: "POST", json: {} });
+    assert.deepEqual([aceito.status, aceito.body.site.entregue, aceito.body.site.abaixoDaNota, typeof aceito.body.site.aceito?.em], [201, true, false, "string"]);
+    d = await detalhe(projectId);
+    assert.deepEqual([d.project.site.delivered, d.project.site.belowScore, d.project.site.minScore], [true, false, 9]);
+    assert.equal((await call(`/api/projects/${projectId}/claude/accept`, { method: "POST", json: {} })).status, 409);
   });
 });
 
@@ -1431,8 +1568,9 @@ describe("motor Claude — o modelo e o esforço de cada projeto", () => {
       escolher_rota: false,
       modelos: [
         { id: "claude-opus-5-5", rotulo: "Opus 5.5" },
-        { id: "claude-fable-5-1", rotulo: "Fable 5.1" },
+        { id: "claude-fable-5-2", rotulo: "Fable 5.2" },
         { id: "claude-sonnet-5-5", rotulo: "Sonnet 5.5" },
+        { id: "claude-haiku-5-5", rotulo: "Haiku 5.5" },
       ],
       esforcos: ["low", "medium", "high", "xhigh", "max"],
     });
@@ -1658,7 +1796,7 @@ describe("motor Claude — a sequência de um site: geração, crítica e refino
 
     // O site, como o motor o descreve, chega à tela: o pipeline, o passo seguinte e a última crítica —
     // pelo mesmo filtro dos outros textos do motor, sem o caminho desta máquina.
-    assert.deepEqual([d.site.pipeline, d.site.proximo, d.site.entregue], [{ rodadas: 2, rodada: 2, fase: "entregue" }, null, true]);
+    assert.deepEqual([d.site.pipeline, d.site.proximo, d.site.entregue], [{ rodadas: 2, rodada: 2, fase: "entregue", notaMinima: 9 }, null, true]);
     assert.deepEqual([d.site.critica.rodada, d.site.critica.veredito, d.site.critica.notas, d.site.critica.problemas.length], [2, "refinar", { identidade: 5, hierarquia: 7, movimento: 6 }, 1]);
     assert.match(d.site.critica.problemas[0].onde, /^<pasta do motor>[\\/]projects[\\/]/);
     assert.deepEqual(d.site.rotas, []);
@@ -1882,5 +2020,13 @@ describe("edição livre — ajustes pelo Claude em sites de repositório", () =
     const semSite = await call(`/api/projects/${projectId}/edits`, { method: "POST", json: { pedido: "x", confirm: true } });
     assert.equal(semSite.status, 409);
     assert.match(semSite.body.error, /ainda não tem site/);
+
+    // Rodar de novo pede o mesmo que pedir: gerar, publicar e a confirmação.
+    const repetir = `/api/projects/${projectId}/edits/aj-qualquer/retry`;
+    assert.equal((await call(repetir, { method: "POST", como: "gera", json: { confirm: true } })).status, 403);
+    assert.equal((await call(repetir, { method: "POST", json: {} })).status, 428);
+    const naoExiste = await call(repetir, { method: "POST", json: { confirm: true } });
+    assert.equal(naoExiste.status, 404);
+    assert.match(naoExiste.body.error, /não encontrado/);
   });
 });

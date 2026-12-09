@@ -208,11 +208,14 @@ export const claudeConfig = () => {
     effort: (process.env.CLAUDE_REASONING_EFFORT ?? "").trim(),
     /** Chrome ou Edge das capturas. Vazio: o que o motor achar instalado. */
     browserPath: (process.env.CLAUDE_BROWSER_PATH ?? "").trim(),
+    /** Reais por dólar nas estimativas de consumo. Vazio: a cotação do dia (`engines/claude/cotacao.js`). */
+    usdBrl: (process.env.CLAUDE_USD_BRL ?? "").trim(),
     /**
-     * Quantas rodadas de crítica e refino o site recebe depois de gerado, de
-     * 1 a 4. `null`: o padrão do motor.
+     * O limite de rodadas de crítica e refino do site depois de gerado, de 1
+     * a 8: ele é entregue quando uma crítica o aprova, e para à espera de uma
+     * pessoa se o limite chegar antes. `null`: o padrão do motor.
      */
-    reviewRounds: Number.isInteger(rodadas) && rodadas >= 1 && rodadas <= 4 ? rodadas : null,
+    reviewRounds: Number.isInteger(rodadas) && rodadas >= 1 && rodadas <= 8 ? rodadas : null,
     /**
      * Quantos sites nascem ao mesmo tempo (briefing, geração, crítica e
      * refino), de 1 a 3. `null`: o padrão do painel (3).

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, describe, it } from "node:test";
-import { pidVivo, foraDoContrato } from "./executor.js";
+import { CONTA_DO_PAINEL, motivoDaConta, pidVivo, foraDoContrato } from "./executor.js";
 import { bancada, esperar, SEGREDOS_DO_PAINEL } from "./fixtures/apoio.mjs";
 
 /**
@@ -55,9 +55,9 @@ describe("o claude roda com a assinatura, o pedido vai pelo stdin e tudo fica re
     assert.deepEqual([c1.chave, c1.token], [null, null], "as chaves de API saem do ambiente: o claude usa a assinatura");
     assert.ok(c1.variaveis.some((v) => v.toUpperCase() === "PATH"));
     assert.deepEqual(
-      [c1.marca, c1.modelo, c1.painel, c1.memoria],
-      ["1", "claude-opus-5-5", "1", "1"],
-      "marca do executor, modelo lançado, origem no painel e memória automática desligada",
+      [c1.marca, c1.modelo, c1.painel, c1.memoria, c1.segundoPlano],
+      ["1", "claude-opus-5-5", "1", "1", "1"],
+      "marca do executor, modelo lançado, origem no painel, memória automática e segundo plano desligados",
     );
     assert.equal(c1.trabalho.toLowerCase(), b.caminhos.trabalho.toLowerCase());
 
@@ -129,7 +129,7 @@ describe("o claude roda com a assinatura, o pedido vai pelo stdin e tudo fica re
     assert.equal(bruto.filter((linha) => linha.type !== "joinvixable").length, 7);
     assert.ok(bruto.some((linha) => linha.type === "joinvixable" && linha.subtype === "inicio" && /claude-falso|node/.test(linha.comando)));
     assert.ok(bruto.some((linha) => linha.type === "joinvixable" && linha.subtype === "fim" && linha.status === "sucesso"));
-    assert.ok(b.executor.lerLog(r.id).some((linha) => linha.tipo === "resultado" && /estimativa do Claude Code: US\$ 0\.4242/.test(linha.texto)));
+    assert.ok(b.executor.lerLog(r.id).some((linha) => linha.tipo === "resultado" && /estimativa do Claude Code para a sessão até aqui: US\$ 0\.4242/.test(linha.texto)));
 
     // O motor lê as execuções do projeto para o relatório dele: a estimativa do Claude Code sai daqui.
     const [h1] = b.historico("h");
@@ -313,6 +313,46 @@ describe("o que interrompe ou reprova uma execução", () => {
     assert.equal(b.estado.registros.at(-1).status, "falha");
     assert.equal(b.estado.validacoes, antes, "sem login não há o que validar");
     b.estado.cenario = "ok";
+  });
+
+  it("o painel só executa pela conta info@joinvix.com.br: outra conta, sem login ou sem resposta, nada é lançado", async () => {
+    assert.equal(CONTA_DO_PAINEL, "info@joinvix.com.br");
+    for (const [cenario, esperado] of [
+      ["outra-conta", /logado na conta outra@exemplo\.com, e o painel só executa pela conta info@joinvix\.com\.br/],
+      ["deslogado", /não está logado\. Rode `claude` no terminal e entre com a conta info@joinvix\.com\.br/],
+      ["sem-status", /Não consegui confirmar em que conta o Claude Code está logado/],
+    ]) {
+      b.estado.cenario = cenario;
+      const antes = b.chamadas().length;
+      const validacoes = b.estado.validacoes;
+      const r = await rodar({ tipo: "ajuste", slug: "h", pedido: "qualquer" });
+      assert.equal(r.status, "falha", cenario);
+      assert.match(r.mensagem, esperado, cenario);
+      assert.match(r.mensagem, /A execução não foi iniciada|a execução não foi iniciada/, cenario);
+      assert.equal(b.chamadas().length, antes, `${cenario}: o claude -p nem é lançado`);
+      assert.equal(b.estado.validacoes, validacoes, cenario);
+      assert.equal(b.estado.registros.at(-1).status, "falha", cenario);
+      assert.equal(b.executor.execucaoEmAndamento(), undefined, `${cenario}: a trava é solta`);
+    }
+    // O teste do login também passa pela conferência.
+    b.estado.cenario = "outra-conta";
+    const antes = b.chamadas().length;
+    const teste = await b.executor.testarClaude();
+    assert.equal(teste.ok, false);
+    assert.match(teste.mensagem, /só executa pela conta info@joinvix\.com\.br/);
+    assert.equal(b.chamadas().length, antes);
+    b.estado.cenario = "ok";
+  });
+
+  it("a conferência da conta lê o `claude auth status --json`, sem diferença de maiúsculas no e-mail", () => {
+    const status = (extra) => JSON.stringify({ loggedIn: true, authMethod: "claude.ai", ...extra });
+    assert.equal(motivoDaConta(status({ email: "info@joinvix.com.br" })), null);
+    assert.equal(motivoDaConta(status({ email: " INFO@Joinvix.com.br " })), null);
+    assert.match(motivoDaConta(status({ email: "info@joinvix.com.br.outro.com" })), /só executa pela conta/);
+    assert.match(motivoDaConta(status({})), /sem uma conta identificada/);
+    assert.match(motivoDaConta(JSON.stringify({ loggedIn: false, email: "info@joinvix.com.br" })), /não está logado/);
+    assert.match(motivoDaConta(""), /Não consegui confirmar/);
+    assert.match(motivoDaConta("Not logged in"), /Não consegui confirmar/);
   });
 
   it("claude usando chave de API em vez da assinatura: a execução é interrompida na hora, antes de gastar", async () => {
@@ -505,6 +545,8 @@ describe("uma execução por vez, e cancelamento em dois tempos", () => {
     const [c1, c2] = b.chamadas().slice(antes);
     assert.ok(c1.atual && c2.atual && c1.atual !== c2.atual, "cada execução anota o projeto atual em um arquivo só dela");
     assert.ok(c1.atual.startsWith(b.caminhos.atual) && !c1.atual.startsWith(b.caminhos.trabalho), "fora da pasta que o agente enxerga");
+    // A conversa retomada no meio de uma etapa já encontra o site como projeto atual.
+    assert.deepEqual([c1.projetoAtual, c2.projetoAtual], ["h", "s"], "o site conhecido nasce como o projeto atual da execução");
     assert.equal(JSON.parse(fs.readFileSync(b.caminhos.trava, "utf8")).execucoes, 2);
 
     await assert.rejects(b.executor.iniciarExecucao({ tipo: "ajuste", slug: "h", pedido: "no mesmo site" }, { aoLado: true }).promessa, (erro) => erro.status === 409);

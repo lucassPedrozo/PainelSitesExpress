@@ -36,11 +36,16 @@ export const MODELO_VALIDO = /^[a-z0-9][a-z0-9._:[\]-]{0,79}$/i;
 /** O que dizer a quem informou outra coisa no lugar do modelo. */
 export const MODELO_INVALIDO ="Use só o id ou o apelido do modelo (ex.: claude-opus-5-5, sonnet).";
 
-/** Os modelos que as telas oferecem. O campo aceita qualquer outro id válido. */
+/**
+ * Os modelos que as telas oferecem: a geração atual de cada linha, conferida
+ * contra o Claude Code 2.1.332 em 2026-11-30. O campo aceita qualquer outro id
+ * válido — um modelo mais antigo, gravado num projeto, continua rodando.
+ */
 export const MODELOS = Object.freeze([
   { id: "claude-opus-5-5", rotulo: "Opus 5.5" },
-  { id: "claude-fable-5-1", rotulo: "Fable 5.1" },
+  { id: "claude-fable-5-2", rotulo: "Fable 5.2" },
   { id: "claude-sonnet-5-5", rotulo: "Sonnet 5.5" },
+  { id: "claude-haiku-5-5", rotulo: "Haiku 5.5" },
 ]);
 
 /**

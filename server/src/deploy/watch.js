@@ -30,9 +30,11 @@ const CLOCK_SKEW_MS = 60_000;
 
 /**
  * @typedef {{ event?: string, created_at?: string, updated_at?: string,
- *   status?: string, conclusion?: string | null, html_url?: string }} WorkflowRun
+ *   status?: string, conclusion?: string | null, html_url?: string,
+ *   head_sha?: string }} WorkflowRun
  * @typedef {{ total: number, done: number, current: string | null }} RunProgress
  * @typedef {{ at: string, status: string, runUrl: string | null, event?: string | null,
+ *   sha?: string | null, finishedAt?: string | null,
  *   progress?: RunProgress | null }} RunState
  */
 
@@ -104,12 +106,17 @@ export function summarizeRuns(runs, { dryRunDispatches = [], current = null, now
   }
 
   if (!ultima) return { lastRun: current ?? null, lastSuccessAt };
+  const resultado = outcomeOf(ultima);
   return {
     lastRun: {
       at: ultima.created_at ?? new Date(now).toISOString(),
-      status: outcomeOf(ultima) ?? "pending",
+      status: resultado ?? "pending",
       runUrl: ultima.html_url ?? null,
       event: ultima.event ?? null,
+      sha: ultima.head_sha ?? null,
+      // Concluída, a última mudança da execução é o fim dela: o histórico
+      // de execuções mede a duração por aqui.
+      finishedAt: resultado ? (ultima.updated_at ?? null) : null,
     },
     lastSuccessAt,
   };

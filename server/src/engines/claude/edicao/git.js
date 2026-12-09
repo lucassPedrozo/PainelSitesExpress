@@ -33,8 +33,27 @@ export class ConflitoNoRepositorio extends Error {}
 /** A pasta, fora do Git, onde o painel põe as imagens anexadas ao pedido. */
 export const PASTA_DE_ANEXOS = ".painel-anexos";
 
+/** A pasta, fora do Git, onde o painel põe a cópia dos arquivos do projeto. */
+export const PASTA_DO_PROJETO = ".painel-arquivos";
+
+/** O que é do painel dentro do clone: nunca entra num commit. */
+const DO_PAINEL = [PASTA_DE_ANEXOS, PASTA_DO_PROJETO];
+
 /** Quanto cada tipo de comando pode demorar. */
 const PRAZOS = { rede: 5 * 60_000, local: 60_000, instalar: 10 * 60_000, build: 10 * 60_000 };
+
+/**
+ * O npm não conseguiu montar a árvore por causa das dependências pares: o
+ * conflito declarado (ERESOLVE) ou a quebra interna do resolvedor delas.
+ */
+const FALHA_DE_PARES = /ERESOLVE|reading 'edgesOut'/;
+
+/**
+ * O `npm ci` recusou o `package-lock.json` por não bater com o `package.json`
+ * ("Missing: … from lock file", "lock file's … does not satisfy …", "are in
+ * sync").
+ */
+const TRAVA_DESATUALIZADA = /from lock file|lock file's|are in sync/;
 
 /** O fim de uma saída longa: é onde o erro costuma estar. */
 const rabo = (texto, n = 4000) => (texto.length > n ? `…${texto.slice(-n)}` : texto);
@@ -174,7 +193,7 @@ export function criarGit({ token, base = () => process.env, gitBin = "git", npmB
     // do pedido anterior) — menos as dependências, que custam a instalar.
     await git(["clean", "-ffdx", "-e", "node_modules", "-e", "node_modules/**"], { cwd: dir });
     await fs.mkdir(path.join(dir, ".git", "info"), { recursive: true });
-    await fs.writeFile(path.join(dir, ".git", "info", "exclude"), `${PASTA_DE_ANEXOS}/\n`);
+    await fs.writeFile(path.join(dir, ".git", "info", "exclude"), DO_PAINEL.map((pasta) => `${pasta}/\n`).join(""));
     return { sha: (await git(["rev-parse", "HEAD"], { cwd: dir })).trim(), clonou };
   }
 
@@ -212,7 +231,7 @@ export function criarGit({ token, base = () => process.env, gitBin = "git", npmB
   }
 
   /**
-   * O que mudou no clone desde o último commit (fora a pasta dos anexos).
+   * O que mudou no clone desde o último commit (fora as pastas do painel).
    * @param {string} dir
    * @returns {Promise<string[]>}
    */
@@ -227,7 +246,7 @@ export function criarGit({ token, base = () => process.env, gitBin = "git", npmB
       // Renomeado: o caminho antigo vem em seguida.
       if (estado.includes("R") || estado.includes("C")) arquivos.push(partes[++i]);
     }
-    return [...new Set(arquivos)].filter((arquivo) => !arquivo.startsWith(`${PASTA_DE_ANEXOS}/`));
+    return [...new Set(arquivos)].filter((arquivo) => !DO_PAINEL.some((pasta) => arquivo.startsWith(`${pasta}/`)));
   }
 
   /**
@@ -290,22 +309,54 @@ export function criarGit({ token, base = () => process.env, gitBin = "git", npmB
   }
 
   /**
+   * Se o site tem `package.json`. Sem ele, é um site estático, publicado como
+   * está (o que os scripts da publicação também entendem), e o npm não pode
+   * rodar no clone: procurando um `package.json` nas pastas de cima, ele
+   * chegaria ao do próprio painel. Visto em 2026-11-02: um ajuste numa cópia
+   * fiel instalou por cima das dependências de `server/`, fora da trava.
+   * @param {string} dir
+   */
+  const temPacote = (dir) => existsSync(path.join(dir, "package.json"));
+
+  /**
    * Instala as dependências quando elas mudaram desde a última instalação. Sem
    * scripts de instalação: o build do Vite não precisa deles, e nenhum código
-   * do repositório roda nesta máquina só por instalar.
+   * do repositório roda nesta máquina só por instalar. Site sem `package.json`
+   * não tem o que instalar.
+   *
+   * Quando o npm se perde nas dependências pares, vale uma segunda tentativa
+   * com `--legacy-peer-deps`. Os sites do Lovable vêm com o travamento do Bun,
+   * e o npm resolve a árvore do zero: visto em 2026-10-19, as pares opcionais
+   * do `vitest` 4.1.11 derrubam o npm 11 ("Cannot read properties of null
+   * (reading 'edgesOut')") sem que o site tenha nada de errado — com a flag, ele
+   * instala e o build passa. O build que vem depois confere o resultado.
+   *
+   * Quando o `npm ci` recusa um `package-lock.json` que ficou para trás, a
+   * instalação segue sem ele (`--no-package-lock`: não o lê nem o grava). O
+   * Lovable só atualiza o travamento do Bun: visto em 2026-10-23, o
+   * `easy-cpanel-site` ganhou o `framer-motion` em março e o
+   * `package-lock.json` continuou o do modelo. O GitHub publica esse site com
+   * o Bun e tolera o travamento dessincronizado; aqui, o mesmo.
    * @param {string} dir
    * @returns {Promise<{ instalou: boolean }>}
    */
   async function instalar(dir) {
+    if (!temPacote(dir)) return { instalou: false };
     const marca = path.join(dir, ".git", "painel-dependencias");
     const assinatura = await assinaturaDasDependencias(dir);
     const anterior = await fs.readFile(marca, "utf8").catch(() => "");
     if (anterior === assinatura && existsSync(path.join(dir, "node_modules"))) return { instalou: false };
     const comTrava = existsSync(path.join(dir, "package-lock.json"));
-    const args = comTrava
-      ? ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]
-      : ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock"];
-    const r = await rodar(npm, args, { cwd: dir, prazo: PRAZOS.instalar, shell: process.platform === "win32", rede: false });
+    const semTrava = ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock"];
+    let args = comTrava ? ["ci", "--ignore-scripts", "--no-audit", "--no-fund"] : semTrava;
+    const npmCom = (lista) => rodar(npm, lista, { cwd: dir, prazo: PRAZOS.instalar, shell: process.platform === "win32", rede: false });
+    let r = await npmCom(args);
+    const falhou = (/** @type {RegExp} */ padrao) => r.codigo !== 0 && padrao.test(`${r.erro}\n${r.saida}`);
+    if (comTrava && falhou(TRAVA_DESATUALIZADA)) {
+      args = semTrava;
+      r = await npmCom(args);
+    }
+    if (falhou(FALHA_DE_PARES)) r = await npmCom([...args, "--legacy-peer-deps"]);
     if (r.codigo !== 0) {
       throw new FalhaDoGit(`A instalação das dependências do site falhou (npm ${args[0]}): ${rabo(`${r.erro}\n${r.saida}`.trim(), 1500)}`);
     }
@@ -314,22 +365,29 @@ export function criarGit({ token, base = () => process.env, gitBin = "git", npmB
   }
 
   /**
-   * `npm run build`, como o GitHub vai rodar.
+   * `npm run build`, como o GitHub vai rodar. Site sem `package.json` é
+   * publicado sem build: não há nada a rodar.
    * @param {string} dir
    * @returns {Promise<{ ok: boolean, saida: string }>}
    */
   async function build(dir) {
+    if (!temPacote(dir)) return { ok: true, saida: "" };
     const r = await rodar(npm, ["run", "build"], { cwd: dir, prazo: PRAZOS.build, shell: process.platform === "win32" });
     return { ok: r.codigo === 0, saida: rabo(`${r.saida}\n${r.erro}`.trim(), 3000) };
   }
 
-  /** As dependências que o `package.json` do site declara. */
+  /**
+   * As dependências que o `package.json` do site declara.
+   * @param {string} dir
+   * @returns {Promise<string[] | null>} `null`: o site não tem `package.json`
+   */
   async function dependenciasDeclaradas(dir) {
+    if (!temPacote(dir)) return null;
     const pacote = JSON.parse(await fs.readFile(path.join(dir, "package.json"), "utf8"));
     return Object.keys({ ...(pacote.dependencies ?? {}), ...(pacote.devDependencies ?? {}) });
   }
 
-  return { alinhar, historico, alterados, commitar, juntarComRemoto, enviar, instalar, build, dependenciasDeclaradas, semToken };
+  return { alinhar, historico, alterados, commitar, juntarComRemoto, enviar, temPacote, instalar, build, dependenciasDeclaradas, semToken };
 }
 
 /** @typedef {ReturnType<typeof criarGit>} GitDaEdicao */

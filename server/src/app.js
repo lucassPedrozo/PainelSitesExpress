@@ -4,6 +4,7 @@ import express from "express";
 import { config } from "./config.js";
 import { deployRouter } from "./routes/deploy.js";
 import { claudeRouter } from "./routes/claude.js";
+import { executionsRouter } from "./routes/executions.js";
 import { settingsRouter } from "./routes/settings.js";
 import { assistantRouter } from "./routes/assistant.js";
 import { errorHandler } from "./http.js";
@@ -71,6 +72,8 @@ export function createApp({ authentication } = {}) {
   app.use("/api", assistantRouter);
   /* Publicação dos repositórios via GitHub Actions + FTP. */
   app.use("/api/deploy", deployRouter);
+  /* O que roda agora e o que terminou por último, de todos os sites. */
+  app.use("/api", executionsRouter);
   /* A tela de configuração do .env — só nesta máquina, só administrador. */
   app.use("/api", settingsRouter);
 

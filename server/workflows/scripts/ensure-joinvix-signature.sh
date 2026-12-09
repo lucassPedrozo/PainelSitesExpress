@@ -57,7 +57,26 @@ apply_size() {
 # O link da assinatura aparece no HTML ou no bundle JS do React, com ou sem o
 # ".br": um rodape que ja tem a logo com link para joinvix.com nao pode ganhar
 # uma segunda faixa embaixo.
-if grep -rqiE 'joinvix\.com' "$dist_dir" --include='*.html' --include='*.js'; then
+tem_link_joinvix() {
+  grep -rqiE 'joinvix\.com' "$dist_dir" --include='*.html' --include='*.js'
+}
+
+# A assinatura tambem vem sem link: a logo como imagem do proprio site, com
+# "joinvix" no nome do arquivo (rodape-joinvix-B1us.png) ou no alt
+# ("Desenvolvimento e Hospedagem JoinVix"). Sem isto, o site ficava com a
+# assinatura dele e a faixa deste passo embaixo. A faixa daqui
+# (joinvix-assinatura*.png) nao conta: ela so existe se o passo ja rodou.
+tem_imagem_joinvix() {
+  find "$dist_dir" -type f -iname '*joinvix*' ! -name 'joinvix-assinatura*' \
+    \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' -o -iname '*.avif' -o -iname '*.gif' -o -iname '*.svg' \) \
+    -print -quit | grep -q .
+}
+
+tem_alt_joinvix() {
+  grep -rqiE "alt[=:][[:space:]]*[\"'\`][^\"'\`]*joinvix" "$dist_dir" --include='*.html' --include='*.js'
+}
+
+if tem_link_joinvix || tem_imagem_joinvix || tem_alt_joinvix; then
   echo "Assinatura Joinvix presente no site."
   summary "Assinatura Joinvix: presente no site."
   apply_size

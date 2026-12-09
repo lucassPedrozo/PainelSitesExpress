@@ -61,11 +61,29 @@ export const listRepos = async (config, options) => {
   }
 };
 
+/**
+ * Quantas execuções pedir quando a branch é filtrada aqui: as de outras
+ * branches (pull requests, prévias) ocupam lugar na página.
+ */
+const branchPageSize = (perPage) => Math.min(100, Math.max(perPage * 3, 30));
+
+/**
+ * As execuções mais recentes, da mais nova para a mais velha.
+ *
+ * A branch não vai para o GitHub como filtro (`?branch=`): a listagem
+ * filtrada sai de um índice de busca que atrasa quando o GitHub está sob
+ * carga, e a sem filtro, não. Num incidente do Actions, a filtrada passou
+ * mais de 15 minutos sem as execuções novas, que a sem filtro já trazia
+ * concluídas — e o painel mostrava "Esperando o GitHub iniciar…" com o
+ * deploy já no ar. A branch é conferida aqui, numa página maior.
+ */
 export const listWorkflowRuns = async (config, params) => {
-  const search = new URLSearchParams({ per_page: String(params.perPage ?? 10) });
+  const perPage = params.perPage ?? 10;
+  const search = new URLSearchParams({
+    per_page: String(params.branch ? branchPageSize(perPage) : perPage),
+  });
 
   if (params.status) search.set("status", params.status);
-  if (params.branch) search.set("branch", params.branch);
 
   const base = `${getGitHubBaseUrl(config)}/repos/${params.owner}/${params.repo}/actions`;
   const url = params.workflowFile
@@ -74,7 +92,9 @@ export const listWorkflowRuns = async (config, params) => {
 
   try {
     const response = await getJson(url, config);
-    return response?.workflow_runs ?? [];
+    const runs = response?.workflow_runs ?? [];
+    if (!params.branch) return runs;
+    return runs.filter((run) => run.head_branch === params.branch).slice(0, perPage);
   } catch (error) {
     if (error instanceof GitHubRequestError && error.status === 404) return [];
     throw error;
@@ -111,6 +131,24 @@ export const getFailedJobLog = async (config, params) => {
 
 /** Passos que o runner acrescenta sozinho: não são andamento do deploy. */
 const RUNNER_STEP = /^(Set up job|Complete job|Post )/;
+
+/**
+ * Como `head` está em relação a `base` no histórico: "ahead" quando `head`
+ * já contém `base`, "behind", "identical" ou "diverged". `null` quando um dos
+ * dois commits não existe no repositório.
+ *
+ * @returns {Promise<"ahead" | "behind" | "identical" | "diverged" | null>}
+ */
+export const compareCommits = async (config, params) => {
+  const url = `${getGitHubBaseUrl(config)}/repos/${params.owner}/${params.repo}/compare/${params.base}...${params.head}?per_page=1`;
+  try {
+    const response = await getJson(url, config);
+    return response?.status ?? null;
+  } catch (error) {
+    if (error instanceof GitHubRequestError && (error.status === 404 || error.status === 422)) return null;
+    throw error;
+  }
+};
 
 /**
  * Em que passo está uma execução em andamento — é o que diz se falta pouco.

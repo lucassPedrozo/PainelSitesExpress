@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { EXTERNAL_PREFIX, isExternalSite } from "../../../shared/external-site.js";
 import { httpError } from "../http.js";
 import { flush, read } from "./db.js";
+import { noteFinishedRun } from "./run-history.js";
 
 /* ------------------------------------------------------------------ *
  * Sites gerados no Lovable
@@ -488,6 +489,9 @@ export async function setGenerationAgent(projectId, lovableId, patch) {
  * Com a pasta conferida, o link do cliente é ela: a sonda grava o mesmo
  * `previewState` que o link curto usava, e é ele que libera o envio.
  *
+ * A execução concluída entra também no histórico (`store/run-history.js`),
+ * com o motivo quando a área ficou em falha.
+ *
  * @param {string} projectId
  * @param {string} lovableId
  * @param {Record<string, unknown>} patch campos de `devArea`
@@ -498,6 +502,21 @@ export async function setGenerationDevArea(projectId, lovableId, patch, probe = 
   const entry = findGeneration(data, projectId, lovableId);
 
   entry.devArea = { ...(entry.devArea ?? {}), ...patch };
+  if (patch.lastRun) {
+    const area = entry.devArea;
+    noteFinishedRun(
+      data,
+      {
+        kind: "area",
+        repoFullName: area.repoFullName,
+        projectId,
+        siteId: lovableId,
+        target: area.url ?? null,
+        detail: area.state === "failed" ? (area.detail ?? null) : null,
+      },
+      /** @type {any} */ (area.lastRun),
+    );
+  }
   if (probe) {
     entry.previewState = probe.state;
     entry.previewDetail = probe.detail ?? null;

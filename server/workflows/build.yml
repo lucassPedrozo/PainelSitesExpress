@@ -1,5 +1,5 @@
 # Gerado pelo painel Joinvix Deploy. Alteracoes manuais serao sobrescritas.
-# joinvix-deploy-template: 13
+# joinvix-deploy-template: 15
 # Actions fixadas por commit (a tag ao lado e so referencia): uma tag pode ser
 # movida para outro codigo, e estes passos recebem a senha do FTP.
 name: Build
@@ -86,11 +86,7 @@ jobs:
         run: |
           __ENSURE_JOINVIX_SIGNATURE__
 
-      - name: Upload build artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: build-output
-          path: ${{ steps.build-output.outputs.dist-dir }}/
-          if-no-files-found: error
-          retention-days: 7
-          include-hidden-files: true
+      # Sem artefato: este workflow so confere que o site constroi. O deploy e
+      # a area de aprovacao constroem de novo, e o build guardado nao era usado
+      # por ninguem; ele so enchia a cota de armazenamento do Actions (que,
+      # cheia, deixa o commit vermelho mesmo com o build aprovado).

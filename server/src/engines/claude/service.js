@@ -22,14 +22,25 @@ import {
 import { isValidRepoName, repoNameOf } from "../../../../shared/lovable-repo.js";
 import { isLocalProjectId } from "../../store/local-projects.js";
 import { copiarSiteAdotado, sitesDoMotorNoProjeto } from "./adopt.js";
-import { conferirAnexos, gravarPendente, guardarAnexo, removerAnexo } from "./attachments.js";
+import { conferirAnexos, gravarPedidoPendente, gravarPendente, guardarAnexo, removerAnexo } from "./attachments.js";
 import { ESFORCOS, MODELO_INVALIDO, MODELO_VALIDO, MODELOS } from "./command.js";
 import { ambienteDoFilho } from "./environment.js";
+import { criarCotacao } from "./cotacao.js";
 import { criarExecutor } from "./executor.js";
 import { copiarMaterial, pacoteDoMaterial, planoDoMaterial } from "./material.js";
+import {
+  dirDosArquivosDoProjeto,
+  espelharArquivos,
+  gravarListaDoMotor,
+  guardarArquivo,
+  listarArquivos,
+  marcarEntregues,
+  removerArquivos,
+} from "./project-files.js";
 import { criarMotor, estadoDoPacote } from "./motor.js";
 import { arquivosDoSite, conferirSaida, dependenciasDoTemplate, EnvioBloqueado } from "./publish.js";
 import { Fila } from "./queue.js";
+import { resultadoNoFimDoStream, tokensDoResultado } from "./stream.js";
 import { caminhosDoMotor } from "./workspace.js";
 import { criarEdicaoLivre } from "./edicao/executar.js";
 import { criarGit } from "./edicao/git.js";
@@ -69,7 +80,13 @@ const TAREFA_OCUPADA = (nome) =>
 const MAX_EVENTOS = 3000;
 /** No envio automático, quantos nomes o painel tenta antes de pedir um a alguém. */
 const TENTATIVAS_DE_NOME = 5;
-const MAX_CARACTERES_DO_AJUSTE = 4000;
+const MAX_CARACTERES_DO_AJUSTE = 20_000;
+
+/** Os ajustes que não chegaram ao GitHub e podem rodar de novo. */
+const EDICAO_REPETIVEL = new Set(["failed", "conflict", "cancelled", "interrupted"]);
+
+/** O ajuste como a tela o vê: o rascunho dos anexos fica no servidor. */
+const edicaoParaATela = (edit) => edit && { ...edit, anexos: undefined };
 
 /** Variável cujo valor é segredo: some de qualquer texto antes de ele ir à tela. */
 const NOME_DE_SEGREDO = /TOKEN|KEY|SECRET|PASSWORD|SENHA|CREDENTIAL/i;
@@ -166,8 +183,10 @@ export function caminhosProtegidos({ segredos, dataDir, caminhos, listar = readd
  *     acompanhar: typeof followDevArea },
  *   log?: (linha: string) => void,
  *   git?: import("./edicao/git.js").GitDaEdicao,
+ *   cotacao?: () => Promise<import("./cotacao.js").Cotacao | null>,
  * }} [dependencias]
  *   `git`: o Git da edição livre; os testes trocam o GitHub por um repositório local.
+ *   `cotacao`: o dólar em reais do consumo; os testes não buscam a do dia.
  *   Tudo tem padrão de produção; os testes trocam o que precisam — o motor
  *   por um de mentira, o `claude` pelo falso (via `lerConfig().bin`).
  */
@@ -184,11 +203,13 @@ export function criarServicoClaude({
   areaDeAprovacao = { configurada: isDevAreaConfigured, publicar: publishDevAreaNow, acompanhar: followDevArea },
   log = (linha) => console.error(linha),
   git: gitDado = null,
+  cotacao: cotacaoDada = null,
 } = {}) {
   const dirMotor = lerConfig().engineDir;
   const caminhos = caminhosDoMotor({ dataDir, dirMotor });
   const entrada = path.join(caminhos.dados, "entrada");
   const guarda = new GenerationGuard();
+  const cotacao = cotacaoDada ?? criarCotacao({ fixa: () => lerConfig().usdBrl });
 
   /* ---------------------------------------------------------------- *
    * O que os processos do motor recebem — e o que não recebem
@@ -304,6 +325,7 @@ export function criarServicoClaude({
     // Vazio em produção; os testes passam por aqui o cenário do claude falso.
     ambienteExtra,
     dirDosAnexos: dirDosAnexosDaEdicao,
+    dirDosArquivosDoProjeto: (projectId) => dirDosArquivosDoProjeto(caminhos.dados, projectId),
   });
 
   /**
@@ -404,6 +426,33 @@ export function criarServicoClaude({
    */
   const fechando = new Map();
 
+  /** O consumo das execuções antigas entrando no registro, uma vez por subida. */
+  /** @type {Promise<number> | null} */
+  let consumoPronto = null;
+
+  /** Quanto do fim de um stream gravado se lê atrás do evento `result`. */
+  const FIM_DO_STREAM = 1024 * 1024;
+
+  /** Os tokens de uma execução antiga, tirados do evento `result` do stream dela. */
+  async function tokensDoStreamGravado(/** @type {Record<string, any>} */ run) {
+    if (typeof run.log !== "string" || !/^[\w.-]+$/.test(run.log)) return null;
+    let arquivo;
+    try {
+      arquivo = await fs.open(path.join(caminhos.execucoes, run.log), "r");
+    } catch {
+      return null;
+    }
+    try {
+      const { size } = await arquivo.stat();
+      const tamanho = Math.min(size, FIM_DO_STREAM);
+      const pedaco = Buffer.alloc(tamanho);
+      await arquivo.read(pedaco, 0, tamanho, size - tamanho);
+      return tokensDoResultado(resultadoNoFimDoStream(pedaco.toString("utf8")));
+    } finally {
+      await arquivo.close();
+    }
+  }
+
   /**
    * Sobe a fila uma vez: o que estava rodando quando o painel caiu vira
    * interrompido, e o que esperava volta pausado.
@@ -415,6 +464,12 @@ export function criarServicoClaude({
       await registro.interruptRunningClaudeRuns((run) => Boolean(emOutroPainel && emOutroPainel.pid === run.pid));
 
       await memoria.interruptRunningRepoEdits();
+      // O consumo das execuções de antes do registro entra por fora: ler o fim
+      // dos streams não pode segurar a fila.
+      consumoPronto ??= registro.backfillClaudeUsage(tokensDoStreamGravado).catch((erro) => {
+        log(`[claude] o consumo das execuções antigas não entrou: ${erro?.message ?? erro}`);
+        return 0;
+      });
 
       const nova = new Fila({
         iniciar: (pedido, deps) =>
@@ -650,6 +705,10 @@ export function criarServicoClaude({
           round: estado.pipeline?.rodada ?? null,
           rounds: estado.pipeline?.rodadas ?? null,
           next: proximoDe(estado),
+          // O limite de rodadas chegou sem a nota mínima: o site espera uma
+          // pessoa (mais rodadas, ou a entrega como está).
+          belowScore: Boolean(estado.abaixoDaNota),
+          minScore: estado.pipeline?.notaMinima ?? null,
           checkedAt: agora,
         };
       }
@@ -962,8 +1021,31 @@ export function criarServicoClaude({
     }
   }
 
-  /** A execução como a tela a lista: sem o pid e sem o caminho do stream. */
-  const execucaoParaATela = (run) => ({
+  /**
+   * A versão de cada tela: o instante em que o arquivo mudou. O motor fotografa
+   * o site várias vezes durante a geração, sempre com os mesmos nomes; com a
+   * versão no endereço, a imagem nova chega à tela assim que fica pronta, em vez
+   * de o navegador repetir a antiga (ou o erro de quando ela ainda não existia).
+   *
+   * @param {string} slug
+   * @param {unknown} telas os nomes que o motor listou
+   * @returns {Promise<Record<string, number>>}
+   */
+  const versoesDasTelas = async (slug, telas) => {
+    const pasta = path.join(caminhos.trabalho, "projects", slug, ".session", "telas");
+    const nomes = Array.isArray(telas) ? telas.filter((nome) => typeof nome === "string" && /^[\w.-]+\.png$/i.test(nome)) : [];
+    const pares = await Promise.all(
+      nomes.map(async (nome) => [nome, await fs.stat(path.join(pasta, nome)).then((s) => Math.round(s.mtimeMs), () => null)]),
+    );
+    return Object.fromEntries(pares.filter(([, versao]) => versao !== null));
+  };
+
+  /**
+   * A execução como a tela a lista: sem o pid e sem o caminho do stream.
+   * `custo`: o desta execução (`custosPorExecucao`); o `total_cost_usd` é o
+   * da sessão inteira e só vale enquanto ela não tem registro de consumo.
+   */
+  const execucaoParaATela = (run, custos = new Map()) => ({
     id: run.id,
     data: run.data,
     tipo: run.tipo,
@@ -975,7 +1057,7 @@ export function criarServicoClaude({
     etapaAberta: run.etapa_aberta ?? null,
     duracaoMs: run.duracao_ms ?? null,
     // ESTIMATIVA DO CLAUDE CODE: a preço de API; o consumo de verdade sai da assinatura.
-    custoEstimadoUsd: run.total_cost_usd ?? null,
+    custoEstimadoUsd: custos.has(run.id) ? (custos.get(run.id) ?? null) : (run.total_cost_usd ?? null),
     turnos: run.turnos ?? null,
     mensagem: run.mensagem ?? null,
     retomou: Boolean(run.retomou),
@@ -1295,6 +1377,48 @@ export function criarServicoClaude({
     }
   }
 
+  /**
+   * Põe um pedido de ajuste na fila e na memória. Quem chama já segura a
+   * reserva do projeto. `retryOf`: o ajuste não enviado que este repete.
+   * @param {string} projectId
+   * @param {any} corpo `{ pedido, anexos }`, como a tela manda
+   * @param {{ quem?: string | null, retryOf?: string | null }} opcoes
+   */
+  async function enfileirarEdicao(projectId, corpo, { quem = null, retryOf = null }) {
+    const texto = typeof corpo?.pedido === "string" ? corpo.pedido.trim() : "";
+    if (!texto) throw httpError(400, "Escreva o que deve mudar no site.");
+    if (texto.length > MAX_CARACTERES_DO_AJUSTE) {
+      throw httpError(400, `O pedido de ajuste tem ${texto.length.toLocaleString("pt-BR")} caracteres — o limite é ${MAX_CARACTERES_DO_AJUSTE.toLocaleString("pt-BR")}.`);
+    }
+    const { repo, motivo } = await siteDeRepositorio(projectId);
+    if (!repo) throw httpError(409, /** @type {string} */ (motivo));
+    if (!github.conta().githubToken) throw httpError(409, SEM_TOKEN_DO_GITHUB);
+    exigirDisparo();
+    const branch = await ramoDe(repo);
+    const anexos = await conferirAnexos({ dirDoSite: dirDosAnexosDaEdicao(repo), anexos: corpo?.anexos });
+    const nova = await memoria.createRepoEdit({
+      projectId,
+      repo,
+      request: texto,
+      attachments: anexos?.itens.map((item) => item.nome) ?? [],
+      by: quem,
+      retryOf,
+      anexos,
+    });
+    const pedido = { tipo: "edicao", slug: `repo:${repo}`, repo, branch, pedido: texto, edicaoId: nova.id, projectId, anexos };
+    try {
+      const item = /** @type {Fila} */ (fila).adicionar(/** @type {any} */ (pedido), {
+        frase: `ajuste em ${repo}: ${texto.replace(/\s+/g, " ").slice(0, 140)}`,
+        extra: { projectId, por: quem, edicaoId: nova.id, ...(anexos ? { anexos: anexos.itens.length } : {}) },
+      });
+      const registrada = await memoria.patchRepoEdit(projectId, nova.id, { itemId: item.id, branch });
+      return { item: itemParaATela(item), edit: edicaoParaATela(registrada) };
+    } catch (erro) {
+      await memoria.deleteRepoEdit(projectId, nova.id);
+      throw erro;
+    }
+  }
+
   return {
     /* ----- edição livre (sites de repositório) --------------------- */
 
@@ -1323,7 +1447,7 @@ export function criarServicoClaude({
             }
           : null,
         version: guardada ? { ...guardada.dados, busy: repoOcupado(/** @type {string} */ (repo)), checkedAt: guardada.em } : null,
-        edits: await memoria.listRepoEdits(projectId),
+        edits: (await memoria.listRepoEdits(projectId)).map(edicaoParaATela),
       };
     },
 
@@ -1345,38 +1469,36 @@ export function criarServicoClaude({
     },
 
     /** Pede um ajuste pelo Claude num site de repositório. CONSOME A ASSINATURA. */
-    pedirEdicao: (projectId, corpo, { quem = null } = {}) =>
+    pedirEdicao: (projectId, corpo, { quem = null } = {}) => comReserva(projectId, () => enfileirarEdicao(projectId, corpo, { quem })),
+
+    /**
+     * Roda de novo um ajuste que não foi enviado (falhou, deu conflito, foi
+     * cancelado ou interrompido): o mesmo pedido e os mesmos anexos, num
+     * ajuste novo da memória que aponta para ele. O que não foi enviado fica
+     * no histórico como estava. CONSOME A ASSINATURA.
+     */
+    repetirEdicao: (projectId, editId, { quem = null } = {}) =>
       comReserva(projectId, async () => {
-        const texto = typeof corpo?.pedido === "string" ? corpo.pedido.trim() : "";
-        if (!texto) throw httpError(400, "Escreva o que deve mudar no site.");
-        if (texto.length > MAX_CARACTERES_DO_AJUSTE) {
-          throw httpError(400, `O pedido de ajuste tem ${texto.length} caracteres — o limite é ${MAX_CARACTERES_DO_AJUSTE}.`);
+        const anterior = await memoria.getRepoEdit(projectId, String(editId));
+        if (!anterior) throw httpError(404, "Ajuste não encontrado neste projeto.");
+        if (!EDICAO_REPETIVEL.has(anterior.status)) {
+          throw httpError(409, "Só um ajuste que não foi enviado ao GitHub pode rodar de novo.");
         }
-        const { repo, motivo } = await siteDeRepositorio(projectId);
-        if (!repo) throw httpError(409, /** @type {string} */ (motivo));
-        if (!github.conta().githubToken) throw httpError(409, SEM_TOKEN_DO_GITHUB);
-        exigirDisparo();
-        const branch = await ramoDe(repo);
-        const anexos = await conferirAnexos({ dirDoSite: dirDosAnexosDaEdicao(repo), anexos: corpo?.anexos });
-        const nova = await memoria.createRepoEdit({
-          projectId,
-          repo,
-          request: texto,
-          attachments: anexos?.itens.map((item) => item.nome) ?? [],
-          by: quem,
-        });
-        const pedido = { tipo: "edicao", slug: `repo:${repo}`, repo, branch, pedido: texto, edicaoId: nova.id, projectId, anexos };
-        try {
-          const item = /** @type {Fila} */ (fila).adicionar(/** @type {any} */ (pedido), {
-            frase: `ajuste em ${repo}: ${texto.replace(/\s+/g, " ").slice(0, 140)}`,
-            extra: { projectId, por: quem, edicaoId: nova.id, ...(anexos ? { anexos: anexos.itens.length } : {}) },
-          });
-          const registrada = await memoria.patchRepoEdit(projectId, nova.id, { itemId: item.id, branch });
-          return { item: itemParaATela(item), edit: registrada };
-        } catch (erro) {
-          await memoria.deleteRepoEdit(projectId, nova.id);
-          throw erro;
+        if (anterior.attachments.length && !anterior.anexos) {
+          throw httpError(409, "Este ajuste é de antes de o painel guardar os anexos para rodar de novo. Peça-o outra vez, com os arquivos.");
         }
+        const anexos = anterior.anexos
+          ? { draft: anterior.anexos.pasta, items: anterior.anexos.itens.map((item) => ({ file: item.arquivo, name: item.nome, use: item.usar })) }
+          : undefined;
+        const novo = await enfileirarEdicao(projectId, { pedido: anterior.request, anexos }, { quem, retryOf: anterior.id });
+        // Um interrompido que ainda esperava para ser retomado sai da lista: a
+        // nova tentativa toma o lugar dele, e ele não roda duas vezes.
+        if (anterior.status === "interrupted") {
+          const filaAtual = /** @type {Fila} */ (fila);
+          const preso = filaAtual.estado().interrompidas.find((item) => /** @type {any} */ (item.pedido).edicaoId === anterior.id);
+          if (preso) filaAtual.retirarInterrompida(preso.id);
+        }
+        return novo;
       }),
 
     /** Guarda uma imagem para o próximo pedido de ajuste do site de repositório. Não usa o Claude. */
@@ -1537,9 +1659,35 @@ export function criarServicoClaude({
 
       const review = await motor.revisao(entry.folder);
       const slug = (Array.isArray(review.projetos) ? review.projetos.at(-1) : null) ?? entry.slug;
-      const site = slug ? await motor.projeto(slug) : null;
-      const runs = (await registro.listClaudeRuns({ projectId })).map(execucaoParaATela);
+      const projeto = slug ? await motor.projeto(slug) : null;
+      const site = projeto ? { ...projeto, telasVersoes: await versoesDasTelas(slug, projeto.telas) } : null;
+      const custos = await registro.claudeRunCosts(projectId);
+      const runs = (await registro.listClaudeRuns({ projectId })).map((run) => execucaoParaATela(run, custos));
       return { ...basico, project: resumoDe(projectId, { ...entry, slug: slug ?? null }, filaAtual), review, site, runs };
+    },
+
+    /**
+     * O que o Claude consumiu no projeto, execução por execução, e a cotação
+     * que converte a estimativa para reais. Vale também para o site que só
+     * recebe ajustes no repositório, sem pasta de trabalho no motor.
+     * ESTIMATIVA DO CLAUDE CODE: a preço de API; o consumo de verdade sai da assinatura.
+     */
+    async consumo(projectId) {
+      await pronta();
+      await consumoPronto;
+      const [entries, taxa] = await Promise.all([registro.listClaudeUsage(projectId), cotacao()]);
+      return { entries, exchange: taxa };
+    },
+
+    /**
+     * O consumo de todos os projetos desde um instante (o começo do mês de quem
+     * olha), com a mesma cotação. ESTIMATIVA DO CLAUDE CODE, a preço de API.
+     */
+    async consumoDesde(desde) {
+      await pronta();
+      await consumoPronto;
+      const [entries, taxa] = await Promise.all([registro.listClaudeUsageSince(desde), cotacao()]);
+      return { entries, exchange: taxa };
     },
 
     /* ----- briefing ------------------------------------------------ */
@@ -1712,9 +1860,11 @@ export function criarServicoClaude({
         const texto = typeof corpo?.pedido === "string" ? corpo.pedido.trim() : "";
         if (!texto) throw httpError(400, "Escreva o que deve mudar no site.");
         if (texto.length > MAX_CARACTERES_DO_AJUSTE) {
-          throw httpError(400, `O pedido de ajuste tem ${texto.length} caracteres — o limite é ${MAX_CARACTERES_DO_AJUSTE}.`);
+          throw httpError(400, `O pedido de ajuste tem ${texto.length.toLocaleString("pt-BR")} caracteres — o limite é ${MAX_CARACTERES_DO_AJUSTE.toLocaleString("pt-BR")}.`);
         }
         const escolhas = escolhasDoCorpo(corpo);
+        // Ajuste livre: quem pede manda passar por cima das regras de desenho do motor.
+        const livre = corpo?.livre === true;
         const entry = await exigirSite(projectId);
         const anexos = await conferirAnexos({ dirDoSite: dirDoSite(entry.slug), anexos: corpo?.anexos });
         /** @type {{ tipo: "ajuste", slug: string, pedido: string }} */
@@ -1723,11 +1873,25 @@ export function criarServicoClaude({
         // motor a lê quando o agente abre a etapa. Sem imagem, some a de um
         // pedido anterior que não chegou a rodar.
         await gravarPendente(dirDoSite(entry.slug), anexos);
+        // O texto e a escolha de ajuste livre também: o motor os lê ao abrir a etapa.
+        await gravarPedidoPendente(dirDoSite(entry.slug), { pedido: texto, livre });
+        // Os arquivos do projeto vão junto: a cópia na pasta do site e a lista
+        // que o motor mostra ao agente. Com o pedido na fila, o que foi
+        // entregue deixa de ser novo.
+        const dirDosArquivos = dirDosArquivosDoProjeto(caminhos.dados, projectId);
+        const doProjeto = await espelharArquivos({
+          dir: dirDosArquivos,
+          destino: path.join(dirDoSite(entry.slug), ".session", "arquivos-do-projeto"),
+        });
+        await gravarListaDoMotor(dirDoSite(entry.slug), doProjeto.arquivos);
         try {
-          const extra = { publicar, ...(anexos ? { anexos: anexos.itens.length } : {}) };
-          return { item: await enfileirar(projectId, pedido, quem, extra, escolhas) };
+          const extra = { publicar, ...(livre ? { livre: true } : {}), ...(anexos ? { anexos: anexos.itens.length } : {}) };
+          const item = await enfileirar(projectId, pedido, quem, extra, escolhas);
+          await marcarEntregues(dirDosArquivos, doProjeto.momento);
+          return { item };
         } catch (error) {
           await gravarPendente(dirDoSite(entry.slug), null);
+          await gravarPedidoPendente(dirDoSite(entry.slug), null);
           throw error;
         }
       }),
@@ -1744,6 +1908,28 @@ export function criarServicoClaude({
       await pronta();
       const entry = await exigirSite(projectId);
       await removerAnexo({ dirDoSite: dirDoSite(entry.slug), rascunho, arquivo });
+    },
+
+    /**
+     * Os arquivos do projeto: os que ficam para todos os ajustes seguintes,
+     * do motor ou da edição livre. Valem antes de haver site — o primeiro
+     * ajuste já os recebe.
+     */
+    async arquivosDoProjeto(projectId) {
+      await pronta();
+      return listarArquivos(dirDosArquivosDoProjeto(caminhos.dados, projectId));
+    },
+
+    /** Guarda um arquivo enviado ao projeto, no caminho com que veio. Não usa o Claude. */
+    async guardarArquivoDoProjeto(projectId, { caminho, corpo }) {
+      await pronta();
+      return guardarArquivo({ dir: dirDosArquivosDoProjeto(caminhos.dados, projectId), caminho, corpo });
+    },
+
+    /** Tira um arquivo, ou uma pasta, dos arquivos do projeto. */
+    async removerArquivoDoProjeto(projectId, { caminho }) {
+      await pronta();
+      return removerArquivos({ dir: dirDosArquivosDoProjeto(caminhos.dados, projectId), caminho });
     },
 
     /**
@@ -1819,6 +2005,67 @@ export function criarServicoClaude({
           await atualizarResumo(projectId);
         }
       }),
+
+    /**
+     * O site parou abaixo da nota mínima, no limite de rodadas, e a pessoa
+     * manda seguir: o limite sobe e o refino que responde à última crítica
+     * entra na fila (a crítica seguinte vem encadeada). CONSOME A ASSINATURA.
+     *
+     * @param {string} projectId
+     * @param {{ rodadas?: unknown }} corpo quantas rodadas a mais, de 1 a 4
+     */
+    pedirMaisRodadas: (projectId, corpo, { quem = null, publicar = false } = {}) =>
+      comReserva(projectId, async () => {
+        const entry = await exigirSite(projectId);
+        const estado = await motor.estadoDoProjeto(entry.slug);
+        if (!estado.abaixoDaNota) {
+          throw httpError(409, "Este site não está parado abaixo da nota: não há rodadas a acrescentar.");
+        }
+        const quantas = corpo?.rodadas === undefined ? 1 : corpo.rodadas;
+        if (typeof quantas !== "number" || !Number.isInteger(quantas) || quantas < 1 || quantas > 4) {
+          throw httpError(400, "Escolha de 1 a 4 rodadas a mais.");
+        }
+        exigirDisparo();
+        const site = await motor.maisRodadas(entry.slug, /** @type {number} */ (quantas));
+        try {
+          const tipo = proximoDe(site) ?? "refinar";
+          const extra = { publicar, trilha: [passoDe(tipo, site)] };
+          const item = await enfileirar(projectId, { tipo, slug: entry.slug }, quem, extra);
+          return { site, item };
+        } finally {
+          // O limite já subiu no motor, entre ou não o pedido na fila.
+          await atualizarResumo(projectId);
+        }
+      }),
+
+    /**
+     * O site parou abaixo da nota mínima e a pessoa manda entregá-lo como
+     * está. Não usa o Claude. Daqui em diante ele é um site entregue como os
+     * outros: entra na lista de sites do projeto e segue para o GitHub quando
+     * quem decidiu também poderia enviá-lo.
+     *
+     * @param {string} projectId
+     */
+    aceitarSite: async (projectId, { quem = null, publicar = false } = {}) => {
+      const site = await comReserva(projectId, async () => {
+        const entry = await exigirSite(projectId);
+        const estado = await motor.estadoDoProjeto(entry.slug);
+        if (!estado.abaixoDaNota) {
+          throw httpError(409, "Este site não está parado abaixo da nota: não há o que entregar como está.");
+        }
+        const aceito = await motor.aceitar(entry.slug);
+        await recordClaudeSite(projectId, { slug: entry.slug, by: quem });
+        return aceito;
+      });
+      const { githubToken, organization } = github.conta();
+      if (publicar && githubToken && organization) {
+        await enviar(projectId, { quem, automatico: true }).catch((erro) =>
+          log(`[claude] envio automático de ${site.slug} ao GitHub: ${erro?.message ?? erro}`),
+        );
+      }
+      await atualizarResumo(projectId);
+      return { site };
+    },
 
     /* ----- site feito na ferramenta antiga --------------------------- */
 
@@ -2029,7 +2276,7 @@ export function criarServicoClaude({
     async log(projectId, execucaoId) {
       const run = await registro.getClaudeRun(String(execucaoId));
       if (!run || run.projectId !== projectId) throw httpError(404, "Execução não encontrada neste projeto.");
-      return { run: execucaoParaATela(run), lines: executor.lerLog(run.id) };
+      return { run: execucaoParaATela(run, await registro.claudeRunCosts(projectId)), lines: executor.lerLog(run.id) };
     },
 
     /**

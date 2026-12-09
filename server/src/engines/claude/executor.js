@@ -15,7 +15,7 @@ import {
   montarComandoTeste,
 } from "./command.js";
 import { ambienteDoFilho } from "./environment.js";
-import { criarFiltro, criarFormatador, filtrarLegiveis, leitorDeLinhas } from "./stream.js";
+import { criarFiltro, criarFormatador, filtrarLegiveis, leitorDeLinhas, tokensDoResultado } from "./stream.js";
 import { gravarNoHistorico, prepararRaiz, projetosDoCliente, temSessao, ultimaSessao } from "./workspace.js";
 
 /**
@@ -93,6 +93,87 @@ const SEM_CHAVE = new Set(["none", "oauth"]);
 const FERRAMENTA_FORA_DO_CONTRATO = /^(WebFetch|WebSearch|PowerShell|REPL|Agent|Task|Skill|NotebookEdit|Workflow)$|^mcp__/;
 
 export const MSG_LOGIN = "Falha de autenticação do Claude Code: rode `claude` no terminal e faça login.";
+
+/**
+ * A única conta do Claude Code pela qual o painel executa. Antes de cada
+ * `claude -p`, o próprio claude diz em que conta entraria; se não for esta, a
+ * execução não começa.
+ */
+export const CONTA_DO_PAINEL = "info@joinvix.com.br";
+
+/** Quanto o `claude auth status` tem para responder. */
+const ESPERA_DA_CONTA_MS = 30_000;
+
+const semExecutavel = (bin) =>
+  `Não encontrei o executável do Claude Code ("${bin}"). Instale-o ou aponte o caminho em Configurações → Motor Claude.`;
+
+/**
+ * Lê a resposta de `claude auth status --json` e diz por que ela não serve,
+ * ou `null` quando o claude está logado na conta do painel.
+ *
+ * @param {string} saida o stdout do comando
+ * @returns {string | null}
+ */
+export function motivoDaConta(saida) {
+  /** @type {any} */
+  let status = null;
+  try {
+    status = JSON.parse(String(saida ?? "").trim());
+  } catch {
+    // resposta que não é JSON: não dá para confirmar a conta
+  }
+  if (!status || typeof status !== "object") {
+    return `Não consegui confirmar em que conta o Claude Code está logado (\`claude auth status\` não respondeu). O painel só executa pela conta ${CONTA_DO_PAINEL}; a execução não foi iniciada.`;
+  }
+  if (status.loggedIn !== true) {
+    return `O Claude Code não está logado. Rode \`claude\` no terminal e entre com a conta ${CONTA_DO_PAINEL}. A execução não foi iniciada.`;
+  }
+  const email = typeof status.email === "string" ? status.email.trim().toLowerCase() : "";
+  if (email !== CONTA_DO_PAINEL) {
+    const qual = email ? `na conta ${email}` : "sem uma conta identificada (login por chave ou token)";
+    return `O Claude Code está logado ${qual}, e o painel só executa pela conta ${CONTA_DO_PAINEL}. Rode \`claude\` no terminal, saia com /logout e entre com ${CONTA_DO_PAINEL}. A execução não foi iniciada.`;
+  }
+  return null;
+}
+
+/**
+ * Pergunta ao claude — o mesmo executável e o mesmo ambiente da execução que
+ * vem a seguir — em que conta ele está logado. Não gasta nada da assinatura.
+ *
+ * @param {{ comando: import("./command.js").Comando, env: Record<string, string>,
+ *   aoIniciar?: (filho: import("node:child_process").ChildProcess) => void }} params
+ * @returns {Promise<string | null>} o motivo para não executar, ou `null`
+ */
+export function conferirConta({ comando, env, aoIniciar }) {
+  // Um claude em .mjs/.js roda pelo Node: o script vem na frente dos argumentos.
+  const prefixo =
+    comando.bin === process.execPath && /\.(mjs|cjs|js)$/i.test(comando.args[0] ?? "") ? [comando.args[0]] : [];
+  return new Promise((resolve) => {
+    let saida = "";
+    let filho;
+    try {
+      filho = spawn(comando.bin, [...prefixo, "auth", "status", "--json"], {
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch (/** @type {any} */ erro) {
+      resolve(erro?.code === "ENOENT" ? semExecutavel(comando.bin) : motivoDaConta(""));
+      return;
+    }
+    aoIniciar?.(filho);
+    const relogio = setTimeout(() => filho.kill(), ESPERA_DA_CONTA_MS);
+    filho.stdout.on("data", (pedaco) => (saida += pedaco));
+    filho.on("error", (/** @type {any} */ erro) => {
+      clearTimeout(relogio);
+      resolve(erro?.code === "ENOENT" ? semExecutavel(comando.bin) : motivoDaConta(""));
+    });
+    filho.on("close", () => {
+      clearTimeout(relogio);
+      resolve(motivoDaConta(saida));
+    });
+  });
+}
 
 const cortar = (texto, n) => (texto.length > n ? `${texto.slice(0, n)}…` : texto);
 
@@ -301,19 +382,46 @@ export function criarExecutor({ motor, caminhos, opcoes = () => ({}), registrar 
    * claude não é filho direto: quem o lança é o guardião, que o encerra se o
    * painel sumir.
    *
+   * Antes de lançar, o claude diz em que conta está logado: fora da conta do
+   * painel ({@link CONTA_DO_PAINEL}), nada é lançado. Todo `claude -p` do
+   * painel passa por aqui — geração, ajuste, crítica, teste do login e edição livre.
+   *
    * @param {{ comando: import("./command.js").Comando, entrada: string, env: Record<string, string>,
    *   onLinha: (linha: string) => void, aoIniciar?: (controle: { encerrar(sinal: string): void, vivo(): boolean }) => void,
    *   cwd?: string }} params `cwd`: a pasta de trabalho do claude — a do motor, a não
    *   ser na edição livre, em que é o clone do repositório do site
    * @returns {Promise<{ codigo: number | null, erroInicio?: string, stderr: string }>}
    */
-  function rodarClaude({ comando, entrada, env, onLinha, aoIniciar, cwd = caminhos.trabalho }) {
+  async function rodarClaude({ comando, entrada, env, onLinha, aoIniciar, cwd = caminhos.trabalho }) {
+    /** @type {import("node:child_process").ChildProcess | undefined} */
+    let filho;
+    /** @type {import("node:child_process").ChildProcess | undefined} */
+    let conferencia;
+    // Encerrado enquanto a conta era conferida: o claude nem é lançado.
+    let encerradoAntes = false;
+    const vivo = () => (filho ? filho.exitCode === null && filho.signalCode === null : !encerradoAntes);
+    aoIniciar?.({
+      encerrar: (sinal) => {
+        if (!vivo()) return;
+        if (!filho) {
+          encerradoAntes = true;
+          conferencia?.kill();
+        } else if (filho.connected) filho.send({ tipo: "encerrar", sinal }, () => undefined);
+        else filho.kill();
+      },
+      vivo,
+    });
+
+    const contaErrada = await conferirConta({ comando, env, aoIniciar: (processo) => (conferencia = processo) });
+    if (encerradoAntes) return { codigo: null, stderr: "" };
+    if (contaErrada) return { codigo: null, erroInicio: contaErrada, stderr: "" };
+
     return new Promise((resolve) => {
       let stderr = "";
       let erroInicio;
-      let filho;
+      let processo;
       try {
-        filho = spawn(process.execPath, [GUARDIAO, comando.bin, ...comando.args], {
+        processo = filho = spawn(process.execPath, [GUARDIAO, comando.bin, ...comando.args], {
           cwd,
           env,
           stdio: ["pipe", "pipe", "pipe", "ipc"],
@@ -324,27 +432,15 @@ export function criarExecutor({ motor, caminhos, opcoes = () => ({}), registrar 
         return;
       }
 
-      const vivo = () => filho.exitCode === null && filho.signalCode === null;
-      aoIniciar?.({
-        encerrar: (sinal) => {
-          if (!vivo()) return;
-          if (filho.connected) filho.send({ tipo: "encerrar", sinal }, () => undefined);
-          else filho.kill();
-        },
-        vivo,
-      });
-
-      filho.on("message", (/** @type {any} */ mensagem) => {
+      processo.on("message", (/** @type {any} */ mensagem) => {
         if (mensagem?.tipo !== "erro") return;
         erroInicio =
-          mensagem.codigo === "ENOENT"
-            ? `Não encontrei o executável do Claude Code ("${comando.bin}"). Instale-o ou aponte o caminho em Configurações → Motor Claude.`
-            : String(mensagem.mensagem ?? "o claude não iniciou");
+          mensagem.codigo === "ENOENT" ? semExecutavel(comando.bin) : String(mensagem.mensagem ?? "o claude não iniciou");
       });
 
       const linhas = leitorDeLinhas(onLinha);
-      filho.stdout.on("data", (pedaco) => linhas.escrever(pedaco));
-      filho.stderr.on("data", (pedaco) => (stderr = (stderr + pedaco.toString("utf8")).slice(-20_000)));
+      processo.stdout.on("data", (pedaco) => linhas.escrever(pedaco));
+      processo.stderr.on("data", (pedaco) => (stderr = (stderr + pedaco.toString("utf8")).slice(-20_000)));
 
       let terminou = false;
       /** @type {NodeJS.Timeout | undefined} */
@@ -356,19 +452,19 @@ export function criarExecutor({ motor, caminhos, opcoes = () => ({}), registrar 
         linhas.fim();
         resolve({ codigo, erroInicio, stderr });
       };
-      filho.on("error", (erro) => {
+      processo.on("error", (erro) => {
         erroInicio ??= erro.message;
         terminar(null);
       });
       // Um neto que herdou o stdout (um navegador que ficou para trás) seguraria
       // o `close` para sempre: depois da saída, o resto do stream tem 2 s.
-      filho.on("exit", (codigo) => {
+      processo.on("exit", (codigo) => {
         folga = setTimeout(() => terminar(codigo), 2000);
       });
-      filho.on("close", (codigo) => terminar(codigo));
+      processo.on("close", (codigo) => terminar(codigo));
 
-      filho.stdin.on("error", () => undefined);
-      filho.stdin.end(entrada, "utf8");
+      processo.stdin.on("error", () => undefined);
+      processo.stdin.end(entrada, "utf8");
     });
   }
 
@@ -546,6 +642,9 @@ export function criarExecutor({ motor, caminhos, opcoes = () => ({}), registrar 
 
         await umaPreparacaoPorVez(() => preparar(contrato));
         mkdirSync(caminhos.execucoes, { recursive: true });
+        // O site já é conhecido (continuar, ajuste, crítica, refino): ele nasce como o projeto atual desta execução.
+        // Sem isso, a conversa retomada no meio de uma etapa encontra as ferramentas sem projeto.
+        if (slug) writeFileSync(arquivoDoAtual(id), slug);
         void gravar();
 
         // O slug de uma geração só nasce durante ela: sai do registro do cliente.
@@ -728,6 +827,7 @@ export function criarExecutor({ motor, caminhos, opcoes = () => ({}), registrar 
           duracao_ms: duracaoMs,
           // Estimativa do Claude Code a preço de API: o consumo real sai da assinatura.
           total_cost_usd: custo,
+          tokens: tokensDoResultado(t.resultado),
           codigo_saida: t.codigo,
           turnos: t.resultado?.num_turns,
           mensagem: cortar(filtro(mensagem), 2000),
@@ -1051,6 +1151,7 @@ export function criarExecutor({ motor, caminhos, opcoes = () => ({}), registrar 
       final,
       sessionId: t.sessionId,
       custoEstimadoUsd: typeof t.resultado?.total_cost_usd === "number" ? t.resultado.total_cost_usd : null,
+      tokens: tokensDoResultado(t.resultado),
       turnos: t.resultado?.num_turns ?? null,
     };
   }

@@ -171,15 +171,16 @@ export function pacotesImportados(texto, caminho) {
 
 const EH_CODIGO = /\.(tsx?|jsx?|mts|mjs|cjs|css)$/i;
 /** O que pode carregar texto: código, dados, marcação e `.env`. Imagem e fonte não são lidas. */
-const EH_TEXTO = /\.(tsx?|jsx?|mts|mjs|cjs|css|json|html?|svg|md|txt|xml|webmanifest|map|ya?ml)$|(^|\/)\.env[^/]*$/i;
+const EH_TEXTO = /\.(tsx?|jsx?|mts|mjs|cjs|css|json|html?|php|svg|md|txt|xml|webmanifest|map|ya?ml)$|(^|\/)\.env[^/]*$/i;
 
 /**
  * As duas conferências que bloqueiam o envio. Lê só o que veio do projeto —
  * o template é do motor.
  *
  * @param {ArquivoDoSite[]} files
- * @param {{ declaradas: string[], segredos?: Array<[rotulo: string, valor: string]> }} contexto
- *   `declaradas`: as dependências do `package.json` do template.
+ * @param {{ declaradas: string[] | null, segredos?: Array<[rotulo: string, valor: string]> }} contexto
+ *   `declaradas`: as dependências do `package.json` do template; `null` num
+ *   site estático, que não instala pacote nenhum (só as credenciais valem).
  *   `segredos`: cada segredo deste painel, com o nome dele — o valor nunca
  *   aparece na mensagem.
  * @returns {Promise<string[]>} os motivos do bloqueio; vazio quando pode ir
@@ -196,7 +197,7 @@ export async function conferirSaida(files, { declaradas, segredos = [] }) {
     if (file.origem !== "projeto" || !EH_TEXTO.test(file.path) || file.size > LIMITES_DO_SITE.maxBytesDeTexto) continue;
     const texto = await fs.readFile(file.absolute, "utf8");
 
-    if (EH_CODIGO.test(file.path)) {
+    if (declaradas && EH_CODIGO.test(file.path)) {
       for (const pacote of pacotesImportados(texto, file.path)) {
         if (!conhecidas.has(pacote) && !fora.has(pacote)) fora.set(pacote, file.path);
       }

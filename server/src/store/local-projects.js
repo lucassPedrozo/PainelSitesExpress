@@ -69,6 +69,38 @@ export async function createLocalProject({ name, kind = "site", by = null }) {
 }
 
 /**
+ * Grava o estado da cópia fiel do projeto (`copia/servico.js`). Sem o projeto,
+ * não faz nada: ele pode ter sido excluído com a cópia em andamento.
+ *
+ * @param {string} id
+ * @param {Record<string, any>} copy
+ */
+export async function setLocalProjectCopy(id, copy) {
+  const data = await read();
+  const project = data.localProjects.find((item) => item.id === id);
+  if (!project) return null;
+  project.copy = copy;
+  await flush();
+  return project;
+}
+
+/**
+ * Grava o estado da extração de conteúdo de um site (`extracao/servico.js`).
+ * Sem o projeto, não faz nada: ele pode ter sido excluído no meio.
+ *
+ * @param {string} id
+ * @param {Record<string, any>} extraction
+ */
+export async function setLocalProjectExtraction(id, extraction) {
+  const data = await read();
+  const project = data.localProjects.find((item) => item.id === id);
+  if (!project) return null;
+  project.extraction = extraction;
+  await flush();
+  return project;
+}
+
+/**
  * Tira o projeto do painel, com o que era só dele: tags, apelido e o registro
  * dos sites. O repositório no GitHub e o histórico de publicação do domínio
  * continuam — esses são do site, não do projeto.
@@ -83,6 +115,7 @@ export async function deleteLocalProject(id) {
   delete data.names[id];
   delete data.details[id];
   delete data.generations[id];
+  delete data.opened.projects[id];
   // A pasta de trabalho do motor Claude fica em disco; o registro dela, não.
   delete data.claude.projects[id];
   await flush();

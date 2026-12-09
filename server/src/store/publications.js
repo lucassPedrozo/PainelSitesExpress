@@ -1,4 +1,5 @@
 import { flush, read } from "./db.js";
+import { noteFinishedRun } from "./run-history.js";
 
 /* ------------------------------------------------------------------ *
  * Histórico de publicação
@@ -84,8 +85,11 @@ export async function recordDeploy(repoFullName, { by, dryRun, branch, workflowF
  * `firstDeployAt` guarda o primeiro sucesso: é a data em que o projeto ficou
  * pronto, a que o dashboard usa para medir o tempo até a finalização.
  *
+ * A execução concluída entra também no histórico (`store/run-history.js`).
+ *
  * @param {string} repoFullName
- * @param {{ lastRun?: { at: string, status: string, runUrl: string | null, event?: string | null } | null, lastSuccessAt?: string | null }} state
+ * @param {{ lastRun?: { at: string, status: string, runUrl: string | null, event?: string | null,
+ *   sha?: string | null, finishedAt?: string | null } | null, lastSuccessAt?: string | null }} state
  */
 export async function setPublicationRuns(repoFullName, { lastRun, lastSuccessAt }) {
   const data = await read();
@@ -93,6 +97,7 @@ export async function setPublicationRuns(repoFullName, { lastRun, lastSuccessAt 
   if (!atual) return null;
 
   if (lastRun) atual.lastRun = lastRun;
+  noteFinishedRun(data, { kind: "publicacao", repoFullName, target: atual.domain ?? null }, lastRun);
   if (lastSuccessAt) {
     // A primeira vez que o site foi ao ar não se move: cada edição no Lovable
     // publica de novo e empurra `lastDeployAt`. Nos dados de antes deste

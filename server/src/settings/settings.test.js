@@ -173,6 +173,7 @@ describe("Motor Claude", () => {
       "CLAUDE_MOTION",
       "CLAUDE_BIN",
       "CLAUDE_BROWSER_PATH",
+      "CLAUDE_USD_BRL",
     ]) {
       assert.ok(SETTING_FIELDS.has(chave), `${chave} está na tela de Configurações`);
       assert.equal(Boolean(SETTING_FIELDS.get(chave)?.restart), false, chave);
@@ -206,7 +207,7 @@ describe("Motor Claude", () => {
   it("esforço, rodadas, direção de arte e movimento: listas fechadas, com o vazio deixando a escolha com o motor", () => {
     const aceitos = {
       CLAUDE_REASONING_EFFORT: ["", "low", "medium", "high", "xhigh", "max"],
-      CLAUDE_REVIEW_ROUNDS: ["", "1", "2", "3", "4"],
+      CLAUDE_REVIEW_ROUNDS: ["", "1", "2", "3", "4", "5", "6", "7", "8"],
       CLAUDE_ART_DIRECTION: ["", "sobria", "autoral", "ousada"],
       CLAUDE_MOTION: ["", "discreto", "expressivo", "cinematografico"],
     };
@@ -215,7 +216,7 @@ describe("Motor Claude", () => {
       for (const valor of valores) assert.equal(recusa(chave, valor), null, `${chave}=${valor}`);
     }
     // O esforço vira um argumento do claude, e as outras três seguem para o motor: nada fora da lista entra.
-    for (const [chave, valor] of [["CLAUDE_REASONING_EFFORT", "ultra"], ["CLAUDE_REASONING_EFFORT", "--resume"], ["CLAUDE_REVIEW_ROUNDS", "5"], ["CLAUDE_REVIEW_ROUNDS", "0"], ["CLAUDE_ART_DIRECTION", "neutra"], ["CLAUDE_MOTION", "cinematográfico"]]) {
+    for (const [chave, valor] of [["CLAUDE_REASONING_EFFORT", "ultra"], ["CLAUDE_REASONING_EFFORT", "--resume"], ["CLAUDE_REVIEW_ROUNDS", "9"], ["CLAUDE_REVIEW_ROUNDS", "0"], ["CLAUDE_ART_DIRECTION", "neutra"], ["CLAUDE_MOTION", "cinematográfico"]]) {
       assert.match(recusa(chave, valor), /Opção inválida/, `${chave}=${valor}`);
     }
 
@@ -230,7 +231,7 @@ describe("Motor Claude", () => {
       const padrao = claudeConfig();
       assert.deepEqual([padrao.effort, padrao.reviewRounds, padrao.artDirection, padrao.motion], ["", null, "", ""]);
       // Um `.env` editado à mão com um número de rodadas que o motor não aceita vale como vazio.
-      for (const valor of ["0", "5", "2.5", "duas"]) {
+      for (const valor of ["0", "9", "2.5", "duas"]) {
         process.env.CLAUDE_REVIEW_ROUNDS = valor;
         assert.equal(claudeConfig().reviewRounds, null, valor);
       }

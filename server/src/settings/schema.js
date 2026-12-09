@@ -1,9 +1,11 @@
 import path from "node:path";
 import { ART_DIRECTION_LEVELS, EFFORT_LABELS, MOTION_LEVELS } from "../../../shared/claude-options.js";
 import { ESFORCOS, MODELO_INVALIDO, MODELO_VALIDO } from "../engines/claude/command.js";
+import { cotacaoFixa } from "../engines/claude/cotacao.js";
 import { config } from "../config.js";
 import { isLocalNetworkAddress } from "../security/network.js";
 import { HOST_PATTERN } from "../../../shared/deploy-rules.js";
+import { parseHostingServers } from "../deploy/dns-check.js";
 import { FREE_TIER_MODELS, isFlashModel } from "../gemini/client.js";
 
 /**
@@ -125,10 +127,10 @@ export const SETTINGS_SCHEMA = [
         label: "Motor que vem marcado",
         type: "select",
         options: [
-          { value: "lovable", label: "Lovable" },
           { value: "claude", label: "Claude" },
+          { value: "lovable", label: "Lovable (descontinuado)" },
         ],
-        help: "Só a escolha inicial da tela de geração: quem gera pode trocar o motor a cada site. Vazio, vem o Lovable.",
+        help: "Só a escolha inicial da tela de geração: quem gera pode trocar o motor a cada site. Vazio, vem o Claude. O Lovable foi descontinuado.",
       },
       {
         key: "LOVABLE_ENABLE_GENERATION",
@@ -204,16 +206,20 @@ export const SETTINGS_SCHEMA = [
       },
       {
         key: "CLAUDE_REVIEW_ROUNDS",
-        label: "Rodadas de crítica e refino",
+        label: "Limite de rodadas de crítica e refino",
         type: "select",
         options: [
-          { value: "", label: "Padrão do motor" },
-          { value: "1", label: "1 rodada" },
-          { value: "2", label: "2 rodadas" },
-          { value: "3", label: "3 rodadas" },
-          { value: "4", label: "4 rodadas" },
+          { value: "", label: "Padrão do motor (5)" },
+          { value: "1", label: "Até 1 rodada" },
+          { value: "2", label: "Até 2 rodadas" },
+          { value: "3", label: "Até 3 rodadas" },
+          { value: "4", label: "Até 4 rodadas" },
+          { value: "5", label: "Até 5 rodadas" },
+          { value: "6", label: "Até 6 rodadas" },
+          { value: "7", label: "Até 7 rodadas" },
+          { value: "8", label: "Até 8 rodadas" },
         ],
-        help: "Depois de gerado, o site é criticado por outra sessão do Claude, que não o escreveu, e refinado por quem o escreveu com o que a crítica apontou. Cada rodada são duas execuções a mais; a sequência termina antes se a crítica aprovar o site. É o padrão de todos os projetos; cada site pode escolher outro número na revisão do briefing.",
+        help: "Depois de gerado, o site é criticado por outra sessão do Claude, que não o escreveu, e refinado por quem o escreveu com o que a crítica apontou. Ele só é entregue quando uma crítica dá nota 9 ou mais em todos os critérios. Este é o limite: se ele chegar antes da nota, o site para e o card pergunta se você quer mais rodadas ou a entrega como está. Cada rodada são duas execuções. É o padrão de todos os projetos; cada site pode escolher outro limite na revisão do briefing.",
       },
       {
         key: "CLAUDE_PARALLEL_SITES",
@@ -289,6 +295,14 @@ export const SETTINGS_SCHEMA = [
         help: "O Chrome, Edge ou Chromium que fotografa o site. Vazio usa o que estiver instalado no lugar de costume.",
         validate: programaConhecido(NAVEGADOR, "um Chrome, Edge ou Chromium"),
       },
+      {
+        key: "CLAUDE_USD_BRL",
+        label: "Cotação do dólar nas estimativas",
+        type: "text",
+        placeholder: "a do dia",
+        help: "Quantos reais vale um dólar no consumo de cada projeto, que o Claude Code estima em dólar, a preço de API (o gasto de verdade sai da assinatura). Vazio usa a cotação do dia (AwesomeAPI), relida a cada 12 horas.",
+        validate: (v) => (cotacaoFixa(v) === null ? "Use o valor de um dólar em reais, como 5,40." : null),
+      },
     ],
   },
   {
@@ -352,6 +366,14 @@ export const SETTINGS_SCHEMA = [
         type: "text",
         help: "Pré-preenche o servidor em repositórios novos.",
         validate: (v) => (HOST_PATTERN.test(v.toLowerCase()) ? null : "Informe só o host, sem ftp:// ou caminho."),
+      },
+      {
+        key: "HOSTING_SERVERS",
+        label: "Servidores de hospedagem",
+        type: "text",
+        placeholder: "Norte=203.0.113.10, Sul=203.0.113.20",
+        help: "Nome=IP de cada servidor, separados por vírgula. Ao publicar, o painel confere se o domínio do cliente já aponta para um deles.",
+        validate: (v) => parseHostingServers(v).error,
       },
     ],
   },

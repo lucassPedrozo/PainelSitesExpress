@@ -11,6 +11,7 @@ import {
 } from "../store/publications.js";
 import { checkAccess } from "../deploy/github/access-check.js";
 import { followPublication } from "../deploy/watch.js";
+import { domainDnsReport } from "../deploy/dns-check.js";
 import { getGitHubConfig } from "../deploy/github/client.js";
 import {
   getWorkflowFileContent,
@@ -242,6 +243,14 @@ deployRouter.post(
     res.json(resultado);
   },
 );
+
+/**
+ * Para onde o domínio aponta hoje: a zona DNS e se a raiz e o `www` já caem
+ * num dos servidores da Joinvix. Só lê o DNS público; não precisa do GitHub.
+ */
+deployRouter.get("/dns", async (req, res) => {
+  res.json(await domainDnsReport(req.query.domain, { fresh: req.query.fresh === "1" }));
+});
 
 /** Quais domínios estão no ar, desde quando e por quem. */
 deployRouter.get(
