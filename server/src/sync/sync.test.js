@@ -200,13 +200,13 @@ describe("dois PCs por um repositório", () => {
   });
 
   it("o projeto criado num PC aparece no outro, com arquivos, apelido e etiqueta", () => {
-    const [{ id }] = rodar("A", { op: "criar", name: "dux.com.br" });
+    const [{ id }] = rodar("A", { op: "criar", name: "aurora.eng.br" });
     rodar(
       "A",
       { op: "arquivo", id, path: "logo/logo.svg", texto: "<svg/>" },
       { op: "arquivo", id, path: "briefing.txt", texto: "texto do cliente" },
       { op: "arquivo", id, path: "site/.gitignore", texto: "node_modules\n" },
-      { op: "apelido", id, nome: "Dux" },
+      { op: "apelido", id, nome: "Aurora" },
       { op: "tag", id, nome: "Aguardando cliente" },
     );
     const enviado = sync("A");
@@ -218,8 +218,8 @@ describe("dois PCs por um repositório", () => {
     const b = dump("B").projetos;
     assert.equal(b.length, 1);
     assert.equal(b[0].id, id);
-    assert.equal(b[0].name, "dux.com.br");
-    assert.equal(b[0].apelido, "Dux");
+    assert.equal(b[0].name, "aurora.eng.br");
+    assert.equal(b[0].apelido, "Aurora");
     assert.deepEqual(b[0].tags, ["Aguardando cliente"]);
     assert.deepEqual(b[0].arquivos, { "logo/logo.svg": "<svg/>", "briefing.txt": "texto do cliente", "site/.gitignore": "node_modules\n" });
   });
@@ -237,14 +237,14 @@ describe("dois PCs por um repositório", () => {
 
   it("mudanças em partes diferentes do mesmo projeto se juntam", () => {
     const [{ id }] = [{ id: dump("A").projetos[0].id }];
-    rodar("A", { op: "arquivo", id, path: "novo-do-a.txt", texto: "A" }, { op: "apelido", id, nome: "Dux 2" });
+    rodar("A", { op: "arquivo", id, path: "novo-do-a.txt", texto: "A" }, { op: "apelido", id, nome: "Aurora 2" });
     rodar("B", { op: "arquivo", id, path: "novo-do-b.txt", texto: "B" }, { op: "tag", id, nome: "Finalizado", cor: "slate" });
     sync("A");
     sync("B");
     sync("A");
     for (const pc of ["A", "B"]) {
       const p = dump(pc).projetos[0];
-      assert.equal(p.apelido, "Dux 2", `PC ${pc}`);
+      assert.equal(p.apelido, "Aurora 2", `PC ${pc}`);
       assert.deepEqual(p.tags, ["Finalizado"], `PC ${pc}`);
       assert.equal(p.arquivos["novo-do-a.txt"], "A", `PC ${pc}`);
       assert.equal(p.arquivos["novo-do-b.txt"], "B", `PC ${pc}`);
