@@ -372,7 +372,16 @@ export function criarGit({ token, base = () => process.env, gitBin = "git", npmB
    */
   async function build(dir) {
     if (!temPacote(dir)) return { ok: true, saida: "" };
-    const r = await rodar(npm, ["run", "build"], { cwd: dir, prazo: PRAZOS.build, shell: process.platform === "win32" });
+    // No Windows, o `dist` do build anterior (o do próprio Claude, por exemplo)
+    // fica preso e o `rename` do build seguinte falha com EPERM. Começar de uma
+    // pasta limpa evita isso; se ainda assim vier EPERM, uma nova tentativa.
+    let r;
+    for (let tentativa = 0; tentativa < 3; tentativa++) {
+      await fs.rm(path.join(dir, "dist"), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => {});
+      r = await rodar(npm, ["run", "build"], { cwd: dir, prazo: PRAZOS.build, shell: process.platform === "win32" });
+      if (r.codigo === 0 || !/EPERM|EBUSY/.test(`${r.saida}\n${r.erro}`)) break;
+      await new Promise((resolver) => setTimeout(resolver, 1500));
+    }
     return { ok: r.codigo === 0, saida: rabo(`${r.saida}\n${r.erro}`.trim(), 3000) };
   }
 
