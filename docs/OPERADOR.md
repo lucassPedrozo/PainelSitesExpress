@@ -80,9 +80,37 @@ está no ar e guarda o log. Rode o `build.ps1` de novo se mover a pasta.
   libera o Lovable (debita crédito; o Lovable foi descontinuado). Com `0`, o painel monta
   e confere o pedido, mas não executa nada.
 - **Backups.** O painel guarda uma cópia diária do banco em `server/data/backups/` (15 dias).
-  Para mudar de computador, copie `server/data/painel.json`.
+  Para mudar de computador sem a sincronização abaixo, copie `server/data/painel.json` e
+  `server/data/projetos/`.
 - **Atualizar o painel.** Receba o `.zip` novo, descompacte *por cima* e rode `npm run setup`
   e `npm run build`. O `.env` e a pasta `server/data/` ficam como estão.
+
+### Projetos criados no painel, nos dois computadores
+
+Os projetos criados no painel à mão (os "locais", sem pasta no Drive) moram no computador
+onde foram criados. Para dois ou mais PCs verem os mesmos, o painel os sincroniza por um
+**repositório privado** da organização no GitHub — o mesmo `GITHUB_TOKEN` e `GITHUB_ORG`
+da publicação.
+
+1. Em **todos** os PCs, ponha no `.env` o mesmo nome: `PANEL_SYNC_REPO=painel-dados`
+   (só o nome, sem a organização) e reinicie o painel.
+2. Na primeira vez, em um deles, clique na **nuvem** no cabeçalho (*Sincronizar*): se o
+   repositório não existir, ele é criado, privado. O token precisa da permissão
+   *Administration: Read and write*. Daí em diante, ele só envia e recebe.
+3. O painel sincroniza sozinho a cada 10 minutos (`PANEL_SYNC_MINUTES`; `0` deixa só o
+   botão) e logo depois de criar, excluir ou enviar arquivos. A nuvem avisa se falhou.
+
+O que vai: o registro do projeto (nome, tipo, quem criou), os arquivos dele, o apelido,
+as etiquetas, os dados corrigidos à mão e os sites gerados com o endereço de cada um.
+O que **não** vai: a pasta de trabalho do motor Claude (`server/data/joinvixable/` — o site
+pronto já está no GitHub e pode ser ajustado de qualquer PC, mas gerar de novo só onde
+está a pasta), o andamento de cópia e extração, o histórico de ajustes e de publicação, e
+arquivos acima de 99 MB (o GitHub recusa; o painel avisa quais). Nada disso apaga nada.
+
+Se os dois PCs mudarem **a mesma coisa** antes de sincronizar, vale a versão que chegou
+primeiro ao GitHub; a do outro PC fica guardada em `server/data/sync/conflitos/`. Excluir
+um projeto num PC o exclui nos outros. Recusa-se a sincronizar se isso fosse apagar quase
+todos os projetos daqui (repositório errado ou esvaziado): nada é alterado e o erro aparece.
 
 ### Chaves de outras pessoas
 

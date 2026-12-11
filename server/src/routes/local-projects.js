@@ -14,6 +14,7 @@ import { httpError, publicMessageOf, statusOf } from "../http.js";
 import { EXTERNAL_PREFIX } from "../../../shared/external-site.js";
 import { findSiteSources, openSiteSource } from "../local/site-source.js";
 import { markProjectOpened } from "../store/project-opens.js";
+import { agendarSincronizacao } from "../sync/index.js";
 import {
   cleanRelativePath,
   listChildren,
@@ -140,6 +141,7 @@ localProjectsRouter.post("/projects", requirePermission("organizar"), async (req
   });
   // Quem criou já sabe dele: não chega à lista como novo.
   await markProjectOpened(project.id, { by: req.identity?.name ?? null });
+  agendarSincronizacao();
   res.status(201).json({ project });
 });
 
@@ -155,6 +157,7 @@ localProjectsRouter.delete("/projects/:id", requirePermission("organizar"), asyn
   await deleteLocalProject(id);
   await removeProjectFiles(id);
   touched(id);
+  agendarSincronizacao();
   res.status(204).end();
 });
 
@@ -170,6 +173,7 @@ localProjectsRouter.put(
   async (req, res) => {
     const saved = await writeFile(req.params.id, String(req.query.path ?? ""), req);
     touched(req.params.id);
+    agendarSincronizacao();
     res.status(201).json(saved);
   },
 );
@@ -181,6 +185,7 @@ localProjectsRouter.delete(
   async (req, res) => {
     await removeEntry(req.params.id, String(req.query.path ?? ""));
     touched(req.params.id);
+    agendarSincronizacao();
     res.status(204).end();
   },
 );

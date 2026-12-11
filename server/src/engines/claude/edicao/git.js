@@ -65,10 +65,14 @@ const rabo = (texto, n = 4000) => (texto.length > n ? `…${texto.slice(-n)}` : 
  *   gitBin?: string,
  *   npmBin?: string,
  *   remoto?: (repo: string) => string,
+ *   prazoDeRede?: number,
  * }} params
  *   `remoto`: o endereço do repositório; os testes trocam o GitHub por um repositório local.
+ *   `prazoDeRede`: quanto um clone, busca ou envio pode demorar (ms); a sincronização
+ *   dos arquivos dos projetos manda centenas de MB e precisa de mais que os 5 min de um site.
  */
-export function criarGit({ token, base = () => process.env, gitBin = "git", npmBin, remoto = (repo) => `https://github.com/${repo}.git` }) {
+export function criarGit({ token, base = () => process.env, gitBin = "git", npmBin, remoto = (repo) => `https://github.com/${repo}.git`, prazoDeRede }) {
+  const prazos = { ...PRAZOS, ...(prazoDeRede ? { rede: prazoDeRede } : {}) };
   const npm = npmBin ?? (process.platform === "win32" ? "npm.cmd" : "npm");
 
   /** Tira o token (e a forma dele em base64) de um texto. */
@@ -148,7 +152,7 @@ export function criarGit({ token, base = () => process.env, gitBin = "git", npmB
    * @param {{ cwd?: string, entrada?: string, rede?: boolean, prazo?: number }} [opcoes]
    */
   async function git(args, opcoes = {}) {
-    const r = await rodar(gitBin, args, { prazo: opcoes.rede ? PRAZOS.rede : PRAZOS.local, ...opcoes });
+    const r = await rodar(gitBin, args, { prazo: opcoes.rede ? prazos.rede : prazos.local, ...opcoes });
     if (r.codigo !== 0) {
       throw new FalhaDoGit(`git ${args[0]} falhou: ${rabo(r.erro.trim() || r.saida.trim(), 600)}`, {
         saida: `${r.saida}\n${r.erro}`,
@@ -288,7 +292,7 @@ export function criarGit({ token, base = () => process.env, gitBin = "git", npmB
 
   /** Envia o branch ao GitHub. Um envio recusado (o GitHub andou) volta como `false`. */
   async function enviar({ dir, branch }) {
-    const r = await rodar(gitBin, ["push", "origin", `HEAD:refs/heads/${branch}`], { cwd: dir, rede: true, prazo: PRAZOS.rede });
+    const r = await rodar(gitBin, ["push", "origin", `HEAD:refs/heads/${branch}`], { cwd: dir, rede: true, prazo: prazos.rede });
     if (r.codigo === 0) return true;
     if (/\[rejected\]|non-fast-forward|fetch first/i.test(r.erro)) return false;
     throw new FalhaDoGit(`O envio ao GitHub falhou: ${rabo(r.erro.trim(), 600)}`, { saida: r.erro, codigo: r.codigo });
@@ -396,7 +400,7 @@ export function criarGit({ token, base = () => process.env, gitBin = "git", npmB
     return Object.keys({ ...(pacote.dependencies ?? {}), ...(pacote.devDependencies ?? {}) });
   }
 
-  return { alinhar, historico, alterados, commitar, juntarComRemoto, enviar, temPacote, instalar, build, dependenciasDeclaradas, semToken };
+  return { alinhar, historico, alterados, commitar, juntarComRemoto, enviar, temPacote, instalar, build, dependenciasDeclaradas, semToken, executar: git };
 }
 
 /** @typedef {ReturnType<typeof criarGit>} GitDaEdicao */

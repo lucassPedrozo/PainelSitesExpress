@@ -828,6 +828,7 @@ limitada (8 simultâneas, ~2,3s para 61 projetos) e guardadas no cache por 60s.
 │       │   └── access-users.js # chaves de acesso (em hash)
 │       ├── archive/   # zip: leitura por faixa de bytes, o tipo dos itens e o gravador
 │       ├── local/     # arquivos em disco dos projetos do painel e a origem do site
+│       ├── sync/      # sincronização dos projetos do painel entre PCs (repositório privado)
 │       ├── lovable/
 │       │   ├── oauth.js            # registro do cliente, PKCE e renovação do token
 │       │   ├── mcp.js              # cliente MCP (JSON-RPC sobre HTTP)
@@ -1808,6 +1809,37 @@ O teto é de 500 MB por arquivo.
 
 > Os arquivos não entram no backup diário do `painel.json`. Inclua
 > `server/data/projetos/` na rotina de backup da máquina.
+
+### Sincronização entre PCs (`server/src/sync/`)
+
+Cada PC tem o próprio `painel.json` e a própria `server/data/projetos/`. Com
+`PANEL_SYNC_REPO` no `.env` (e `GITHUB_TOKEN`/`GITHUB_ORG`), os projetos locais passam a
+ser trocados por um repositório **privado** da organização. O painel recusa um repositório
+público, e só cria o repositório num clique de uma pessoa (`POST /api/sync`), nunca pela
+rotina automática.
+
+- **Formato no repositório.** `projetos/<id>/projeto.json` (`{ formato, id, secoes }`, com as
+  seções `projeto`, `apelido`, `detalhes`, `etiquetas`, `geracoes`) e
+  `projetos/<id>/arquivos/<caminho>`. Nomes que o Git trataria como dele (`.git*`) vão com
+  um `@` na frente e voltam iguais. As etiquetas viajam pelo nome (o id delas é por PC).
+- **A regra** (`decisao.js`). Cada item — uma seção, um arquivo — tem três versões, cada uma
+  um hash: a daqui, a do repositório e a da última sincronização (a *base*, em
+  `server/data/sync/base.json`). Só mudou aqui → envia; só mudou lá → recebe; mudou nos
+  dois → vale o repositório e a versão daqui vai para `server/data/sync/conflitos/`.
+  Excluir é mudar para "não existe", então não há lápide: o mesmo critério cobre criar,
+  editar e excluir. Os ids são aleatórios, então dois PCs criando ao mesmo tempo não colidem.
+- **Um passo** (`servico.js`): alinha o clone (`server/data/sync/repo`, só um cache),
+  decide tudo, aplica aqui, aplica no clone e envia um commit. Se o GitHub andou (envio
+  recusado), repete, até 3 vezes. Um `projeto.json` ilegível é ignorado, não tratado como
+  excluído; e apagar mais da metade dos projetos daqui de uma vez aborta o passo.
+- **O que não viaja:** o `claude.*` do banco (a pasta do motor é por máquina), `copy` e
+  `extraction` do registro, a conferência de prévia das gerações, `repoEdits` e
+  `publications`. Arquivos acima de 99 MB ficam de fora (limite de 100 MiB do GitHub).
+- **Quando roda:** na partida (após 20 s), a cada `PANEL_SYNC_MINUTES` (10; `0` = só
+  manual), 45 s depois de criar/excluir/enviar arquivos num projeto local, e no botão da
+  nuvem no cabeçalho. O Git usa o token por variável de ambiente, como o resto do painel.
+- **Testes:** `sync/sync.test.js`; os "PCs" são processos (`pc-de-teste.mjs`) com pastas de
+  dados próprias, e o GitHub é um repositório local.
 
 ### Enviar o site ao GitHub
 

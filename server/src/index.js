@@ -7,6 +7,7 @@ import { servicoClaude } from "./engines/claude/service.js";
 import { resumeGenerationWatch } from "./lovable/progress.js";
 import { startSharePreviewWatch } from "./preview/service.js";
 import { configureSessionPersistence } from "./security/access.js";
+import { iniciarSincronizacao } from "./sync/index.js";
 
 const descreverRede = () => {
   const { allowExternal, allowedIps, trustedProxies } = config.network;
@@ -84,6 +85,7 @@ server.on("listening", () => {
   );
   startDeployWatch();
   startDevAreaWatch();
+  iniciarSincronizacao();
   // A fila do motor Claude sobe pausada: o que rodava quando o painel caiu
   // vira interrompido, e nada volta a gastar sem alguém mandar.
   void servicoClaude()

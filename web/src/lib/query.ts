@@ -19,6 +19,8 @@ export const queryKeys = {
   me: ["me"],
   projects: ["projects"],
   tags: ["tags"],
+  /** A sincronização dos projetos do painel entre PCs. */
+  sync: ["sync"],
   accessKeys: ["access-keys"],
   folderFiles: (folderId: string) => ["folder-files", folderId],
   archive: (fileId: string) => ["archive", fileId],

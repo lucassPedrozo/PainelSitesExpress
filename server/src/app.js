@@ -12,6 +12,7 @@ import { lovableRouter } from "./routes/lovable.js";
 import { accessRouter } from "./routes/access.js";
 import { filesRouter } from "./routes/files.js";
 import { localProjectsRouter } from "./routes/local-projects.js";
+import { syncRouter } from "./routes/sync.js";
 import { projectsRouter } from "./routes/projects.js";
 import { tagsRouter } from "./routes/tags.js";
 import { createAuthentication } from "./security/authenticate.js";
@@ -69,6 +70,8 @@ export function createApp({ authentication, network = config.network } = {}) {
   /* Projetos criados no painel. Antes das rotas do Drive: os endereços de
      pasta e arquivo são os mesmos, e o id local é atendido aqui. */
   app.use("/api", localProjectsRouter);
+  /* A sincronização desses projetos entre PCs, por um repositório privado. */
+  app.use("/api", syncRouter);
   app.use("/api", projectsRouter);
   app.use("/api", tagsRouter);
   app.use("/api", filesRouter);

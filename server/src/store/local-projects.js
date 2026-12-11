@@ -107,9 +107,22 @@ export async function setLocalProjectExtraction(id, extraction) {
  */
 export async function deleteLocalProject(id) {
   const data = await read();
+  if (!forgetLocalProject(data, id)) throw httpError(404, "Projeto não encontrado.");
+  await flush();
+}
+
+/**
+ * Tira o projeto e tudo o que era só dele do estado em memória, sem gravar.
+ * `false` se ele não existia. A sincronização entre PCs usa a mesma limpeza
+ * quando o projeto foi excluído do outro lado.
+ *
+ * @param {Awaited<ReturnType<typeof read>>} data
+ * @param {string} id
+ */
+export function forgetLocalProject(data, id) {
   const before = data.localProjects.length;
   data.localProjects = data.localProjects.filter((project) => project.id !== id);
-  if (data.localProjects.length === before) throw httpError(404, "Projeto não encontrado.");
+  if (data.localProjects.length === before) return false;
 
   delete data.projectTags[id];
   delete data.names[id];
@@ -118,5 +131,5 @@ export async function deleteLocalProject(id) {
   delete data.opened.projects[id];
   // A pasta de trabalho do motor Claude fica em disco; o registro dela, não.
   delete data.claude.projects[id];
-  await flush();
+  return true;
 }

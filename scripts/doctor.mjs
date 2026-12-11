@@ -104,6 +104,19 @@ if (!valor("GITHUB_TOKEN") || !valor("GITHUB_ORG")) {
   ok(`GitHub configurado (organização ${valor("GITHUB_ORG")})`);
 }
 
+/* Sincronização dos projetos do painel entre PCs */
+if (valor("PANEL_SYNC_REPO")) {
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(valor("PANEL_SYNC_REPO")) || /^\.+$/.test(valor("PANEL_SYNC_REPO"))) {
+    falta("PANEL_SYNC_REPO não é um nome de repositório", "Use só o nome (letras, números, ponto, hífen e sublinhado), sem a organização.");
+  } else if (!valor("GITHUB_TOKEN") || !valor("GITHUB_ORG")) {
+    falta("A sincronização precisa de GITHUB_TOKEN e GITHUB_ORG", "Ela usa o mesmo token e a mesma organização da publicação.");
+  } else {
+    ok(`Sincronização dos projetos com ${valor("GITHUB_ORG")}/${valor("PANEL_SYNC_REPO")}`);
+  }
+} else {
+  aviso("Sincronização entre PCs desligada", "Sem PANEL_SYNC_REPO, os projetos criados no painel ficam só neste computador (veja docs/OPERADOR.md).");
+}
+
 /* Área de aprovação */
 const areaCompleta = valor("DEV_AREA_URL") && valor("DEV_AREA_FTP_SERVER") && valor("DEV_AREA_FTP_LOGIN") && valor("DEV_AREA_FTP_PASSWORD");
 if (areaCompleta) ok("Área de aprovação configurada");

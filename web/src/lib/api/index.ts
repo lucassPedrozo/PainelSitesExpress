@@ -11,4 +11,5 @@ export * from "./executions";
 export * from "./generations";
 export * from "./lovable";
 export * from "./projects";
+export * from "./sync";
 export * from "./tags";

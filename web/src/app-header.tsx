@@ -3,6 +3,7 @@ import { Activity, FolderKanban, LayoutDashboard, RefreshCw, Rocket, Search, Set
 import joinvixLogo from "@/assets/joinvix-logo.png";
 import joinvixMark from "@/assets/joinvix-mark.png";
 import { AccountMenu } from "@/features/access/account-menu";
+import { SyncButton } from "@/features/sync/sync-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SlidingIndicator, useSlidingIndicator } from "@/components/sliding-indicator";
@@ -114,6 +115,7 @@ export function AppHeader({
               <RefreshCw className={cn(refreshing && "animate-spin")} />
             </Button>
           )}
+          <SyncButton />
           <span aria-hidden className="mx-1 hidden h-6 w-px bg-border sm:block" />
           <AccountMenu />
         </div>

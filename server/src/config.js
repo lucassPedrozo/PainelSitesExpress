@@ -190,6 +190,27 @@ export const resetRuntimeConfig = () => {
 };
 
 /**
+ * A sincronização dos projetos do painel entre PCs, por um repositório privado
+ * da organização (`sync/`). Só liga quando `PANEL_SYNC_REPO` está no `.env`:
+ * mandar material de cliente para um repositório não é algo a fazer sem
+ * ninguém ter pedido.
+ *
+ * Lida a cada chamada, como a área de desenvolvimento.
+ */
+export const syncConfig = () => {
+  const repo = (process.env.PANEL_SYNC_REPO ?? "").trim();
+  const minutos = Number((process.env.PANEL_SYNC_MINUTES ?? "").trim() || 10);
+  const valido = /^[A-Za-z0-9._-]{1,100}$/.test(repo) && repo !== "." && repo !== "..";
+  return {
+    repo: valido ? repo : "",
+    /** O nome foi preenchido mas não é um nome de repositório. */
+    repoInvalido: Boolean(repo) && !valido,
+    /** De quantos em quantos minutos sincroniza sozinho; `0` deixa só o botão. */
+    minutos: Number.isFinite(minutos) && minutos >= 0 ? minutos : 10,
+  };
+};
+
+/**
  * A área de desenvolvimento: o domínio em que cada site é publicado numa
  * pasta própria para o cliente aprovar (`https://sitexpress.../zezinho/`),
  * antes de ir para o domínio dele.

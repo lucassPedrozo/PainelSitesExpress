@@ -69,6 +69,9 @@ export const CHAVES_SO_DO_ADMINISTRADOR = Object.freeze([
   "CLAUDE_BIN",
   "CLAUDE_BROWSER_PATH",
   "GOOGLE_CREDENTIALS_PATH",
+  // Para onde vai o material dos clientes: apontar para outro repositório o desviaria.
+  "PANEL_SYNC_REPO",
+  "PANEL_SYNC_MINUTES",
 ]);
 
 const assertMasterForSensitiveKeys = (req, updates) => {
