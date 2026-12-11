@@ -52,6 +52,13 @@ const sessions = new Map();
 /** Uma sessão parada por mais de 12 h deixa de valer. */
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
+/**
+ * Sessões abertas ao mesmo tempo por chave. Um script que não guarda cookie abre
+ * uma sessão a cada chamada; sem teto, ela encheria a memória e o arquivo.
+ * Passando disso, as mais antigas caem.
+ */
+const MAX_SESSIONS_PER_USER = 20;
+
 /** Nem uma sessão usada todo dia vale para sempre. */
 const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -180,6 +187,13 @@ const pruneExpiredSessions = (now) => {
 export const createSession = (userId, { credential = null } = {}) => {
   const now = Date.now();
   pruneExpiredSessions(now);
+  const doUsuario = [...sessions].filter(([, s]) => s.userId === userId);
+  if (doUsuario.length >= MAX_SESSIONS_PER_USER) {
+    doUsuario
+      .sort((a, b) => a[1].seenAt - b[1].seenAt)
+      .slice(0, doUsuario.length - MAX_SESSIONS_PER_USER + 1)
+      .forEach(([hash]) => sessions.delete(hash));
+  }
   const id = randomBytes(24).toString("base64url");
   sessions.set(hashSessionId(id), {
     userId,

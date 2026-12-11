@@ -1,7 +1,7 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { config, envPath, resetRuntimeConfig, runtimeConfig } from "../config.js";
 import { HttpError } from "../http.js";
-import { maskSecret, upsertEnvFile } from "../settings/env-file.js";
+import { isWritableValue, maskSecret, upsertEnvFile, writeEnvFileSync } from "../settings/env-file.js";
 import { HOST_PATTERN } from "../../../shared/deploy-rules.js";
 
 /** Chaves que a tela de configuração pode gravar no `.env`. */
@@ -24,10 +24,7 @@ export const saveSettings = (updates) => {
   if (entries.length === 0) return envPath;
 
   const current = existsSync(envPath) ? readFileSync(envPath, "utf8") : "";
-  writeFileSync(envPath, upsertEnvFile(current, Object.fromEntries(entries)), {
-    encoding: "utf8",
-    mode: 0o600,
-  });
+  writeEnvFileSync(envPath, upsertEnvFile(current, Object.fromEntries(entries)));
 
   for (const [key, value] of entries) process.env[key] = value;
   resetRuntimeConfig();
@@ -118,11 +115,20 @@ export const parseSettingsPayload = (body) => {
 
   if (typeof input.panelAccessToken === "string") {
     const token = input.panelAccessToken.trim();
-    if (token && token.length < 16) {
+    // Aberto para fora da rede local ou atrás de proxy, a chave é a única tranca.
+    const exposto = config.network.allowExternal || Boolean(config.network.trustedProxies);
+    const minimo = exposto ? 24 : 16;
+    if (token && token.length < minimo) {
       throw new HttpError(
         400,
-        "A chave do painel precisa de pelo menos 16 caracteres.",
+        `A chave do painel precisa de pelo menos ${minimo} caracteres.`,
       );
+    }
+    if (!token && exposto) {
+      throw new HttpError(400, "Com o painel acessível de fora, a chave do administrador é obrigatória.");
+    }
+    if (!isWritableValue(token)) {
+      throw new HttpError(400, "A chave não pode misturar aspas simples, duplas e crase.");
     }
     if (token.length > 256) throw new HttpError(400, "Chave do painel muito longa.");
     if (!token && abertoParaARede()) {

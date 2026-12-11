@@ -82,6 +82,15 @@ deployRouter.post("/config", (req, res) => {
   assertMutationAllowed(req);
   const updates = parseSettingsPayload(req.body);
   const previousPanelToken = runtimeConfig().panelAccessToken;
+  // Trocar a chave do administrador é virar administrador: só quem já o é.
+  if (
+    req.identity &&
+    req.identity.kind !== ADMIN &&
+    updates.PANEL_ACCESS_TOKEN !== undefined &&
+    updates.PANEL_ACCESS_TOKEN !== previousPanelToken
+  ) {
+    throw new HttpError(403, "Só a chave do administrador altera a chave do administrador.");
+  }
   const envPath = saveSettings(updates);
   console.log(`[deploy] configurações gravadas em ${envPath}`);
 

@@ -108,7 +108,11 @@ function candidatosDoSrcset(valor) {
  * CSS
  * ------------------------------------------------------------------ */
 
-const URL_DO_CSS = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s][^)]*?))\s*\)/gi;
+// O endereço sem aspas não tem espaço nem parêntese (a especificação do CSS
+// exige aspas ou escape nesses casos). Parar no próximo `(` mantém a varredura
+// linear: com `[^)]*?`, um CSS com meio MB de "url(x" sem fechar demorava
+// dezenas de segundos — quadrático — e travava o painel inteiro.
+const URL_DO_CSS = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s(][^)\s(]*))\s*\)/gi;
 const IMPORT_DO_CSS = /@import\s+(?:"([^"]+)"|'([^']+)')/gi;
 
 /**

@@ -15,7 +15,7 @@ import { localProjectsRouter } from "./routes/local-projects.js";
 import { projectsRouter } from "./routes/projects.js";
 import { tagsRouter } from "./routes/tags.js";
 import { createAuthentication } from "./security/authenticate.js";
-import { localNetworkOnly } from "./security/network.js";
+import { networkGuard } from "./security/network.js";
 
 /**
  * Monta a aplicação sem abrir porta nenhuma.
@@ -24,19 +24,27 @@ import { localNetworkOnly } from "./security/network.js";
  * política de rede, autenticação, permissões — sem subir o painel inteiro, sem
  * a varredura de links e sem depender do Drive.
  *
- * @param {{ authentication?: Parameters<typeof createAuthentication>[0] }} [options]
+ * @param {{
+ *   authentication?: Parameters<typeof createAuthentication>[0],
+ *   network?: Parameters<typeof networkGuard>[0],
+ * }} [options] `network`: a política de rede; sem ela vale a do `.env`.
  */
-export function createApp({ authentication } = {}) {
+export function createApp({ authentication, network = config.network } = {}) {
   const app = express();
 
   app.disable("x-powered-by");
+  // `/API/...` não é `/api/...`: o Express, por padrão, ignora maiúsculas ao
+  // casar rotas, e a autenticação não — foi um desvio completo dela.
+  app.set("case sensitive routing", true);
 
   // O painel guarda a chave da service account do Drive, o refresh_token do
   // Lovable e o token do GitHub. Nada disso deve ser alcançável de fora da
   // máquina — nem por origem cruzada, nem através de um proxy.
-  app.use(localNetworkOnly(config.allowedHosts));
+  app.use(networkGuard(network));
 
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
+    // Só sobre HTTPS: o navegador passa a recusar o painel em HTTP puro.
+    if (req.isSecure) res.set("Strict-Transport-Security", "max-age=15552000");
     res.set({
       // 'unsafe-inline' em style-src é exigido pelo Radix, que posiciona
       // popovers e diálogos por atributo style.

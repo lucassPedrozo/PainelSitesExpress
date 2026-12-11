@@ -7,7 +7,7 @@ import { configuracoesDoAgente, ESFORCOS, montarComando } from "../command.js";
 import { ambienteDoFilho } from "../environment.js";
 import { espelharArquivos, marcarEntregues } from "../project-files.js";
 import { conferirSaida } from "../publish.js";
-import { CONTRATO_DA_EDICAO, ESFORCO_PADRAO, INTOCAVEIS, MODELO_PADRAO, montarPedido, REGRAS_DA_EDICAO } from "./contrato.js";
+import { CODIGO_SUSPEITO, CONFIGURACAO_VIGIADA, CONTRATO_DA_EDICAO, ESFORCO_PADRAO, INTOCAVEIS, MODELO_PADRAO, montarPedido, REGRAS_DA_EDICAO } from "./contrato.js";
 import { ConflitoNoRepositorio, PASTA_DE_ANEXOS, PASTA_DO_PROJETO } from "./git.js";
 import { AUTOR_DO_AJUSTE, commitParaATela, MARCA_DO_AJUSTE, ultimaAlteracao } from "./origem.js";
 
@@ -383,6 +383,12 @@ export function criarEdicaoLivre({ executor, caminhos, git, protegidosPara, segr
         const proibidos = arquivos.filter((arquivo) => INTOCAVEIS.some((regra) => regra.test(arquivo)));
         if (proibidos.length) {
           throw new FalhaDaEdicao(`O ajuste mexeu no que o painel não deixa mudar (${proibidos.join(", ")}). Nada foi enviado.`);
+        }
+        for (const arquivo of arquivos.filter((nome) => CONFIGURACAO_VIGIADA.test(nome))) {
+          const texto = await fs.readFile(path.join(dir, arquivo), "utf8").catch(() => "");
+          if (CODIGO_SUSPEITO.test(texto)) {
+            throw new FalhaDaEdicao(`O ajuste pôs em ${arquivo} código que um tema não precisa (processos, arquivos ou rede). Nada foi enviado nem construído.`);
+          }
         }
         const existentes = [];
         for (const arquivo of arquivos) {

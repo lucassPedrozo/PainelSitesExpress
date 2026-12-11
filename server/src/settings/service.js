@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { envPath, resetRuntimeConfig } from "../config.js";
-import { maskSecret, upsertEnvFile } from "./env-file.js";
+import { isWritableValue, maskSecret, upsertEnvFile, writeEnvFileSync } from "./env-file.js";
 import { SETTING_FIELDS, SETTINGS_SCHEMA } from "./schema.js";
 
 /**
@@ -85,6 +85,7 @@ function normalize(field, raw) {
   const value = String(raw).trim();
   if (value === "") return { value, error: null };
   if (/[\r\n]/.test(value)) return { value, error: "O valor não pode ter quebra de linha." };
+  if (!isWritableValue(value)) return { value, error: "O valor mistura aspas simples, duplas e crase; tire um dos tipos." };
 
   switch (field.type) {
     case "number": {
@@ -167,6 +168,16 @@ export function validateSettings(updates) {
     errors.PANEL_ACCESS_TOKEN ??= "Com o painel aberto para a rede, a chave do administrador é obrigatória.";
   }
 
+  // Aberto para fora da rede local, a chave é a única tranca: tem de existir e
+  // ser longa. (Os campos que dependem disso já conferem o tamanho; aqui fica a
+  // ausência, que o `validate` de um campo apagado não enxerga.)
+  if (depois.PANEL_ALLOW_EXTERNAL === "1" && (depois.PANEL_ACCESS_TOKEN ?? "").length < 24) {
+    errors.PANEL_ACCESS_TOKEN ??= "Com o acesso externo ligado, a chave do administrador é obrigatória (24 caracteres ou mais).";
+  }
+  if (depois.PANEL_TRUST_PROXY && !depois.PANEL_ACCESS_TOKEN) {
+    errors.PANEL_ACCESS_TOKEN ??= "Atrás de um proxy, a chave do administrador é obrigatória.";
+  }
+
   // Um segredo salvo não segue sozinho para um endereço novo: quem configura não
   // o vê, e trocar só o endereço o entregaria a outro servidor.
   for (const [endereco, segredo] of SEGREDOS_DO_ENDERECO) {
@@ -189,7 +200,7 @@ export function validateSettings(updates) {
  */
 export function writeSettings(values, file = envPath) {
   const conteudo = existsSync(file) ? readFileSync(file, "utf8") : "";
-  writeFileSync(file, upsertEnvFile(conteudo, values), { encoding: "utf8", mode: 0o600 });
+  writeEnvFileSync(file, upsertEnvFile(conteudo, values));
   try {
     chmodSync(file, 0o600);
   } catch {

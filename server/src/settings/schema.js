@@ -3,7 +3,8 @@ import { ART_DIRECTION_LEVELS, EFFORT_LABELS, MOTION_LEVELS } from "../../../sha
 import { ESFORCOS, MODELO_INVALIDO, MODELO_VALIDO } from "../engines/claude/command.js";
 import { cotacaoFixa } from "../engines/claude/cotacao.js";
 import { config } from "../config.js";
-import { isLocalNetworkAddress } from "../security/network.js";
+import { isIP } from "node:net";
+import { isLocalNetworkAddress, parseAddressList } from "../security/network.js";
 import { HOST_PATTERN } from "../../../shared/deploy-rules.js";
 import { parseHostingServers } from "../deploy/dns-check.js";
 import { FREE_TIER_MODELS, isFlashModel } from "../gemini/client.js";
@@ -444,14 +445,20 @@ export const SETTINGS_SCHEMA = [
   {
     id: "network",
     title: "Rede e acesso",
-    description: "Quem alcança o painel. Mudanças aqui valem depois de reiniciar, menos a chave do painel.",
+    description:
+      "Quem alcança o painel. Por padrão, só esta máquina. Mudanças aqui valem depois de reiniciar, menos a chave do painel, e só a chave do administrador as altera.",
     fields: [
       {
         key: "PANEL_ACCESS_TOKEN",
         label: "Chave do administrador",
         type: "secret",
         help: "Trocar encerra as sessões abertas com a chave antiga — inclusive a sua.",
-        validate: (v) => (v.length >= 16 && v.length <= 256 ? null : "Use de 16 a 256 caracteres."),
+        validate: (v, all) => {
+          const minimo = all.PANEL_ALLOW_EXTERNAL === "1" ? 24 : 16;
+          return v.length >= minimo && v.length <= 256
+            ? null
+            : `Use de ${minimo} a 256 caracteres${minimo > 16 ? " (o painel está aberto para fora da rede local)" : ""}.`;
+        },
       },
       {
         key: "SERVER_HOST",
@@ -459,10 +466,11 @@ export const SETTINGS_SCHEMA = [
         type: "text",
         restart: true,
         placeholder: "127.0.0.1",
-        help: "127.0.0.1 só esta máquina; 0.0.0.0 a rede local (exige a chave do administrador).",
+        help: "127.0.0.1 só esta máquina (o padrão e o mais seguro); 0.0.0.0 a rede local (exige a chave do administrador). Outro IP só com o acesso externo ligado.",
         validate: (v, all) => {
           const host = v.toLowerCase();
-          if (host !== "0.0.0.0" && host !== "localhost" && !isLocalNetworkAddress(host)) {
+          const externo = all.PANEL_ALLOW_EXTERNAL === "1" && isIP(host) !== 0;
+          if (host !== "0.0.0.0" && host !== "localhost" && !isLocalNetworkAddress(host) && !externo) {
             return "Use loopback, 0.0.0.0 ou um IP privado da rede local.";
           }
           if (host !== "127.0.0.1" && host !== "localhost" && !all.PANEL_ACCESS_TOKEN) {
@@ -473,11 +481,40 @@ export const SETTINGS_SCHEMA = [
       },
       { key: "PORT", label: "Porta", type: "number", restart: true, min: 1, max: 65535, placeholder: "3333" },
       {
-        key: "LAN_ALLOWED_HOSTS",
-        label: "Hostnames internos extras",
+        key: "PANEL_ALLOW_EXTERNAL",
+        label: "Aceitar acesso de fora da rede local",
+        type: "boolean",
+        restart: true,
+        help: "Desligado (o padrão), só a própria máquina e a rede local falam com o painel. Ligado, qualquer endereço da internet pode chegar à tela de entrada — o que impede o resto é a chave do administrador, que passa a exigir 24 caracteres ou mais. Para limitar a certos IPs, use a lista abaixo. Prefira um túnel com HTTPS (Cloudflare Tunnel, Tailscale): em HTTP puro a chave trafega sem criptografia.",
+      },
+      {
+        key: "PANEL_ALLOWED_IPS",
+        label: "Só estes IPs (opcional)",
         type: "text",
         restart: true,
-        help: "Separados por vírgula. IPs privados, localhost e .local já são aceitos.",
+        placeholder: "203.0.113.7, 198.51.100.0/24",
+        help: "IPs ou faixas CIDR separados por vírgula. Preenchida, só eles (e esta máquina) alcançam o painel, na rede local ou fora dela. Vazia, não há filtro de IP.",
+        validate: (v) => parseAddressList(v).error,
+      },
+      {
+        key: "PANEL_TRUST_PROXY",
+        label: "Proxies de confiança (opcional)",
+        type: "text",
+        restart: true,
+        placeholder: "127.0.0.1",
+        help: "Só se o painel for publicado por um proxy ou túnel (Cloudflare Tunnel, Caddy, nginx): o IP dele, e só dele. Ele passa a dizer o IP real de cada visitante. Sem isto, qualquer pedido encaminhado por proxy é recusado. Exige a chave do administrador.",
+        validate: (v, all) => {
+          const { error } = parseAddressList(v, { rejectWholeInternet: true });
+          if (error) return error;
+          return all.PANEL_ACCESS_TOKEN ? null : "Atrás de um proxy, a chave do administrador é obrigatória.";
+        },
+      },
+      {
+        key: "LAN_ALLOWED_HOSTS",
+        label: "Domínios do painel",
+        type: "text",
+        restart: true,
+        help: "Separados por vírgula. Os domínios pelos quais o painel é aberto (painel.exemplo.com.br, o do túnel). IPs privados, localhost, nomes simples e .local já são aceitos.",
         validate: (v) =>
           v.split(",").map((h) => h.trim()).filter(Boolean).every((h) => HOST_PATTERN.test(h.toLowerCase()))
             ? null

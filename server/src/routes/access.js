@@ -8,8 +8,9 @@ import {
   issueSessionCookie,
   readSessionCookie,
   SESSION_COOKIE,
+  sessionCookieOptions,
 } from "../security/authenticate.js";
-import { canAdministerAccessKeys } from "../security/network.js";
+import { canAdministerAccessKeys, clientAddress } from "../security/network.js";
 import { identityAllows } from "../security/permissions.js";
 import {
   createAccessUser,
@@ -55,7 +56,7 @@ accessRouter.post("/session", async (req, res) => {
 /** Encerra a sessão deste navegador. */
 accessRouter.post("/session/logout", (req, res) => {
   dropSession(readSessionCookie(req));
-  res.clearCookie(SESSION_COOKIE, { path: "/" });
+  res.clearCookie(SESSION_COOKIE, sessionCookieOptions(res));
   res.status(204).end();
 });
 
@@ -73,8 +74,9 @@ accessRouter.post("/session/logout", (req, res) => {
 const canManageAccessKeys = (req) =>
   identityAllows(req.identity, "administrar") &&
   canAdministerAccessKeys({
-    remoteAddress: req.socket.remoteAddress,
+    remoteAddress: clientAddress(req),
     isAdmin: true,
+    allowExternal: config.network.allowExternal,
   });
 
 /** Quem está usando o painel — o cabeçalho mostra o nome. */

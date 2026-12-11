@@ -416,7 +416,12 @@ lovableRouter.put(
       throw httpError(400, "Repositório inválido — use organização/nome");
     }
     const organizacao = runtimeConfig().organization;
-    if (organizacao && owner.toLowerCase() !== organizacao.toLowerCase()) {
+    // Sem a organização configurada qualquer repositório passaria, e o painel
+    // clona e roda o build do que estiver vinculado.
+    if (!organizacao) {
+      throw httpError(503, "Configure a organização do GitHub antes de vincular um repositório.");
+    }
+    if (owner.toLowerCase() !== organizacao.toLowerCase()) {
       throw httpError(400, `O repositório precisa ser da organização ${organizacao}`);
     }
     const generation = await setGenerationRepository(

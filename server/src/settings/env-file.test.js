@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { maskSecret, upsertEnvFile } from './env-file.js'
+import dotenv from 'dotenv'
+import { isWritableValue, maskSecret, upsertEnvFile } from './env-file.js'
 
 const BOM = String.fromCharCode(0xfeff)
 
@@ -77,16 +78,33 @@ test('não confunde chaves com prefixo em comum', () => {
   assert.equal(updated, 'GITHUB_ORG=nova\nGITHUB_ORGANIZATION=outro\n')
 })
 
-test('escapa apenas valores que seriam reinterpretados na releitura', () => {
-  const updated = upsertEnvFile('', { A: 'github_pat_x-1', B: 'com espaço', C: 'aspas"e\\barra' })
+test('só põe aspas no que seria reinterpretado, e o que foi escrito volta idêntico', () => {
+  const updated = upsertEnvFile('', { A: 'github_pat_x-1', B: 'com espaço' })
   assert.match(updated, /^A=github_pat_x-1$/m)
-  assert.match(updated, /^B="com espaço"$/m)
+  assert.match(updated, /^B='com espaço'$/m)
+})
 
-  // O que foi escrito precisa voltar idêntico na leitura.
-  const parsed = parseEnvFile(updated)
-  assert.equal(parsed.A, 'github_pat_x-1')
-  assert.equal(parsed.B, 'com espaço')
-  assert.equal(parsed.C.includes('aspas'), true)
+// O oráculo é o `dotenv`, o mesmo que lê o `.env` na subida do painel: uma senha
+// com aspas ou barra voltava corrompida porque ele não desfaz `\\` nem `\"`.
+test('senhas com aspas, barra, # e crase voltam idênticas pelo dotenv', () => {
+  const senhas = [
+    'aspas"e\\barra',
+    "simples'e\"duplas",
+    'tem # cerquilha e espaço',
+    'crase`e"duplas',
+    'C:\\pasta\\arquivo',
+    '$VAR ${outra}',
+  ]
+  for (const senha of senhas) {
+    const lido = dotenv.parse(upsertEnvFile('', { SENHA: senha }))
+    assert.equal(lido.SENHA, senha, senha)
+  }
+})
+
+test('um valor com os três tipos de aspas não cabe no .env e é recusado', () => {
+  const impossivel = `a'b\`c"d`
+  assert.equal(isWritableValue(impossivel), false)
+  assert.throws(() => upsertEnvFile('', { SENHA: impossivel }), /três tipos de aspas/)
 })
 
 test('o ciclo escrever e reler preserva os valores', () => {

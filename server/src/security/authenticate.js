@@ -11,7 +11,7 @@ import {
   credentialFingerprint,
   readSession,
 } from "./access.js";
-import { isLoopbackAddress } from "./network.js";
+import { clientAddress, isLoopbackAddress } from "./network.js";
 import { ACCESS_PERMISSIONS } from "./permissions.js";
 import { AuthThrottle, scheduleThrottlePruning } from "./throttle.js";
 
@@ -144,8 +144,21 @@ export const identityFromSession = async (session) => {
 };
 
 /**
- * Emite o cookie de sessão. `SameSite=Strict` impede que outro site o utilize,
- * e `httpOnly` o deixa fora do alcance do JavaScript da página.
+ * Atributos do cookie de sessão. `SameSite=Strict` impede que outro site o
+ * utilize, `httpOnly` o deixa fora do alcance do JavaScript da página e `Secure`
+ * o prende ao HTTPS — ligado sozinho quando a requisição chegou por HTTPS (direto
+ * ou pelo proxy confiável), para o cookie nunca viajar em claro.
+ * @param {import("express").Response} res
+ */
+export const sessionCookieOptions = (res) => ({
+  httpOnly: true,
+  sameSite: /** @type {const} */ ("strict"),
+  path: "/",
+  secure: Boolean(res.req?.isSecure),
+});
+
+/**
+ * Emite o cookie de sessão.
  * @param {import("express").Response} res
  * @param {Identity} identity
  */
@@ -154,11 +167,7 @@ export const issueSessionCookie = (res, identity) => {
     identity.kind === ADMIN
       ? credentialFingerprint(runtimeConfig().panelAccessToken)
       : null;
-  res.cookie(SESSION_COOKIE, createSession(identity.id, { credential }), {
-    httpOnly: true,
-    sameSite: "strict",
-    path: "/",
-  });
+  res.cookie(SESSION_COOKIE, createSession(identity.id, { credential }), sessionCookieOptions(res));
 };
 
 /** O painel pede chave quando existe a do `.env` ou alguma cadastrada. */
@@ -191,13 +200,16 @@ export function createAuthentication({ throttle } = {}) {
   return async (req, res, next) => {
     // O bundle da interface não guarda segredo nenhum, e barrá-lo tornaria a
     // própria tela que pede a chave inalcançável. Só a API é protegida.
-    if (!req.path.startsWith("/api/")) return next();
+    // O Express (com `case sensitive routing`) já não encaminha `/API/...` às
+    // rotas; a comparação aqui ignora maiúsculas de propósito, para que uma
+    // diferença entre os dois nunca deixe um endereço passar sem conferência.
+    if (!/^\/api(\/|$)/i.test(req.path)) return next();
     const exigeChave = await authenticationRequired();
     // Sem chave nenhuma, tudo é permitido — o que só vale para quem está nesta
     // máquina. Pela rede, qualquer um entraria como administrador. A tela de
     // Configurações já recusa abrir para a rede sem a chave; isto cobre o `.env`
     // editado à mão. O porteiro também recusa: a tela de entrada mostra o motivo.
-    if (!exigeChave && !isLoopbackAddress(req.socket.remoteAddress)) {
+    if (!exigeChave && !isLoopbackAddress(clientAddress(req))) {
       return res.status(403).json({ error: SO_ESTA_MAQUINA });
     }
     if (OPEN_PATHS.has(req.path)) return next();
@@ -212,7 +224,7 @@ export function createAuthentication({ throttle } = {}) {
       // conta para o bloqueio. Um cookie vencido não conta: depois de
       // reiniciar a API, cinco miniaturas com o cookie antigo bastavam para
       // bloquear a própria pessoa.
-      const origem = req.socket.remoteAddress ?? "desconhecido";
+      const origem = clientAddress(req);
       const blocked = authThrottle.check(origem);
       if (!blocked.allowed) {
         return res

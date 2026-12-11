@@ -27,6 +27,7 @@ for (const [rede, bits] of /** @type {Array<[string, number]>} */ ([
   ["192.0.2.0", 24],
   ["192.168.0.0", 16],
   ["198.18.0.0", 15],
+  ["192.88.99.0", 24],
   ["198.51.100.0", 24],
   ["203.0.113.0", 24],
   ["224.0.0.0", 4],
@@ -41,7 +42,13 @@ for (const [rede, bits] of /** @type {Array<[string, number]>} */ ([
   ["2001:db8::", 32],
   ["fc00::", 7],
   ["fe80::", 10],
+  ["fec0::", 10],
   ["ff00::", 8],
+  // Formas que embrulham um IPv4 (`::127.0.0.1`, 6to4, Teredo): não são endereços
+  // de site, e a primeira chegava a passar como "internet".
+  ["::", 96],
+  ["2002::", 16],
+  ["2001::", 32],
 ])) {
   FORA_DA_INTERNET.addSubnet(rede, bits, "ipv6");
 }

@@ -14,6 +14,7 @@ import { checkAccess } from "../deploy/github/access-check.js";
 import { getGitHubConfig } from "../deploy/github/client.js";
 import { assertCanConfigure } from "../deploy/guards.js";
 import { dropSessionsOfUser } from "../security/access.js";
+import { clientAddress } from "../security/network.js";
 import { ADMIN } from "../security/authenticate.js";
 import { RateLimiter, scheduleThrottlePruning } from "../security/throttle.js";
 import { readSettings, validateSettings, writeSettings } from "../settings/service.js";
@@ -38,7 +39,7 @@ scheduleThrottlePruning(testes);
 const assertAdmin = assertCanConfigure;
 
 const assertTestAllowed = (req) => {
-  const decisao = testes.consume(req.socket.remoteAddress ?? "desconhecido");
+  const decisao = testes.consume(req.identity ? `chave:${req.identity.id}` : clientAddress(req));
   if (!decisao.allowed) {
     throw new HttpError(429, "Muitos testes em sequência. Aguarde alguns segundos.", {
       "Retry-After": String(decisao.retryAfterSeconds),
@@ -51,8 +52,42 @@ settingsRouter.get("/settings", async (req, res) => {
   res.json({ ...readSettings(), engines: await engineStatuses() });
 });
 
+/**
+ * O que decide quem entra no painel e o que ele executa. Quem tem só a permissão
+ * `configurar` não os altera: trocar a chave do administrador, abrir a rede ou
+ * apontar o programa que o painel lança equivale a virar administrador. Só a
+ * chave mestra do `.env` (ou o painel sem chave nenhuma, na própria máquina).
+ */
+export const CHAVES_SO_DO_ADMINISTRADOR = Object.freeze([
+  "PANEL_ACCESS_TOKEN",
+  "SERVER_HOST",
+  "PORT",
+  "PANEL_ALLOW_EXTERNAL",
+  "PANEL_ALLOWED_IPS",
+  "PANEL_TRUST_PROXY",
+  "LAN_ALLOWED_HOSTS",
+  "CLAUDE_BIN",
+  "CLAUDE_BROWSER_PATH",
+  "GOOGLE_CREDENTIALS_PATH",
+]);
+
+const assertMasterForSensitiveKeys = (req, updates) => {
+  if (!req.identity || req.identity.kind === ADMIN) return;
+  const alteradas = CHAVES_SO_DO_ADMINISTRADOR.filter(
+    (chave) => updates && typeof updates === "object" && chave in updates &&
+      String(updates[chave] ?? "").trim() !== (process.env[chave] ?? "").trim(),
+  );
+  if (alteradas.length) {
+    throw new HttpError(
+      403,
+      `Só a chave do administrador altera: ${alteradas.join(", ")}.`,
+    );
+  }
+};
+
 settingsRouter.put("/settings", async (req, res) => {
   assertAdmin(req);
+  assertMasterForSensitiveKeys(req, req.body?.updates);
   const resultado = validateSettings(req.body?.updates);
   if ("errors" in resultado) {
     res.status(400).json({

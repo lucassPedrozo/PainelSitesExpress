@@ -12,7 +12,8 @@
  * - o agente não roda `git`, não instala pacote, não apaga nem move arquivo
  *   pelo shell, e não toca no que mantém o site compatível com o Lovable e
  *   com a publicação (`package.json`, travas de dependência, configuração do
- *   gerenciador de pacotes, configuração do Vite, `.github/`, `.env`);
+ *   gerenciador de pacotes, configurações de build que viram código no build —
+ *   `*.config.*` —, `.github/`, `.env`);
  * - quem decide se o ajuste vai ao GitHub é o painel, depois: o build tem de
  *   passar, nenhum import pode estar fora do `package.json` e nenhuma
  *   credencial pode estar no código.
@@ -75,6 +76,18 @@ export const CONTRATO_DA_EDICAO = Object.freeze({
     "Edit(./bunfig.toml)",
     "Edit(./.pnpmfile.cjs)",
     "Edit(./vite.config.*)",
+    // O Vite, o PostCSS, o ESLint e o Babel executam estes arquivos como
+    // JavaScript quando o build roda — e o agente roda `npm run build`. Um deles
+    // editado por uma instrução plantada no material seria código arbitrário
+    // rodando com o usuário do painel. (O `tailwind.config.*` fica livre, de
+    // propósito: ajustes de tema o usam. O painel confere o conteúdo dele antes do
+    // build e do commit — ver `CODIGO_SUSPEITO`.)
+    ...["postcss", "eslint", "vitest", "jest", "babel", "webpack", "rollup", "next", "astro", "svelte", "nuxt", "tsup", "prettier", "commitlint"].map(
+      (nome) => `Edit(./**/${nome}.config.*)`,
+    ),
+    "Edit(./.babelrc*)",
+    "Edit(./.eslintrc*)",
+    "Edit(./.postcssrc*)",
     "Edit(./node_modules/**)",
     "Edit(./.env)",
     "Edit(./.env.*)",
@@ -120,9 +133,23 @@ export const INTOCAVEIS = [
   /^bunfig\.toml$/,
   /^\.pnpmfile\.cjs$/,
   /^vite\.config\.[cm]?[jt]s$/,
+  // Os `*.config.*` em JavaScript que o build executa (PostCSS, ESLint…). O do
+  // Tailwind é liberado e vigiado (`CODIGO_SUSPEITO`).
+  /(^|\/)(?!tailwind\.config\.)[^/]*\.config\.[cm]?[jt]sx?$/,
+  /(^|\/)\.(?:babelrc|eslintrc|postcssrc)(\..*)?$/,
   /^\.env(\..*)?$/,
   /(^|\/)node_modules\//,
 ];
+
+/**
+ * Configuração que o build executa e que o ajuste pode mudar (o tema do
+ * Tailwind). Antes do build e do commit, o painel recusa o ajuste se ela passar a
+ * chamar processos, arquivos, rede ou avaliar texto como código: um tema não
+ * precisa de nada disso, e uma instrução plantada no material precisaria.
+ */
+export const CONFIGURACAO_VIGIADA = /(^|\/)tailwind\.config\.[cm]?[jt]sx?$/;
+export const CODIGO_SUSPEITO =
+  /child_process|worker_threads|\bnode:|(?:require|import)\s*\(?\s*['"](?:fs|net|http|https|http2|dgram|dns|os|vm|tls|cluster|readline|zlib)(?:\/[\w/.-]*)?['"]|process\s*\.\s*(?:env|binding|mainModule|execPath)|\beval\s*\(|new\s+Function\b|\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bimport\s*\(/;
 
 /** O modelo e o esforço quando nem as Configurações dizem: qualidade primeiro. */
 export const MODELO_PADRAO = "claude-opus-5-5";

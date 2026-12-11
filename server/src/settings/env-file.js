@@ -4,12 +4,51 @@
  * `deploy/settings.js`, e assim tudo aqui é testável sem efeito colateral.
  */
 
-// Valores simples ficam sem aspas para o arquivo continuar legível; só o que
-// poderia ser reinterpretado na releitura é escapado.
-const formatValue = (value) =>
-  /^[A-Za-z0-9_@./:+-]*$/.test(value)
-    ? value
-    : `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+import { closeSync, fsyncSync, openSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import path from "node:path";
+
+/**
+ * Valores simples ficam sem aspas para o arquivo continuar legível. Os demais
+ * vão entre aspas que o `dotenv` lê *sem* interpretar barras: ele não desfaz
+ * `\\` nem `\"` dentro de aspas duplas, então escapar corrompia a senha que
+ * tivesse uma barra ou aspas. Escolhe-se a aspa que o valor não contém.
+ */
+export const formatValue = (value) => {
+  if (/^[A-Za-z0-9_@./:+-]*$/.test(value)) return value;
+  for (const aspa of ["'", "`", '"']) {
+    if (!value.includes(aspa)) return `${aspa}${value}${aspa}`;
+  }
+  throw new Error("O valor mistura os três tipos de aspas e não cabe no .env.");
+};
+
+/** O valor tem como ser gravado no `.env`? (Só falha com os três tipos de aspas juntos.) */
+export const isWritableValue = (value) => !(value.includes("'") && value.includes("`") && value.includes('"'));
+
+/**
+ * Grava o arquivo inteiro de uma vez: escreve num temporário ao lado, força o
+ * disco e troca pelo original. Uma queda no meio (ou duas gravações juntas) não
+ * deixa o `.env` pela metade — e com ele, todos os segredos perdidos.
+ */
+export const writeEnvFileSync = (file, content) => {
+  const temporario = path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(6).toString("hex")}.tmp`);
+  const fd = openSync(temporario, "wx", 0o600);
+  try {
+    writeSync(fd, content, null, "utf8");
+    fsyncSync(fd);
+  } catch (err) {
+    closeSync(fd);
+    try { unlinkSync(temporario); } catch { /* já se foi */ }
+    throw err;
+  }
+  closeSync(fd);
+  try {
+    renameSync(temporario, file);
+  } catch (err) {
+    try { unlinkSync(temporario); } catch { /* já se foi */ }
+    throw err;
+  }
+};
 
 const matchesKey = (line, key) =>
   new RegExp(`^\\s*(export\\s+)?${key}\\s*=`, "i").test(

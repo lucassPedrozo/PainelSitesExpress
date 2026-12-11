@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import dotenv from "dotenv";
 import { claudeConfig, config } from "../config.js";
 import { readSettings, validateSettings, writeSettings } from "./service.js";
 import { SETTING_FIELDS } from "./schema.js";
@@ -303,7 +304,7 @@ describe("writeSettings", () => {
       assert.match(conteudo, /^# comentário$/m);
       assert.match(conteudo, /^GITHUB_ORG=org$/m);
       assert.match(conteudo, /^PORT=3334$/m);
-      assert.match(conteudo, /^DEV_AREA_FTP_PASSWORD="com \\"aspas\\" e espaço"$/m);
+      assert.equal(dotenv.parse(conteudo).DEV_AREA_FTP_PASSWORD, 'com "aspas" e espaço');
       assert.equal(process.env.PORT, "3334");
     } finally {
       rmSync(pasta, { recursive: true, force: true });

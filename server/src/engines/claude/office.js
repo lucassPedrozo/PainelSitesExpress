@@ -32,10 +32,27 @@ const IMAGEM = /^(?:word|ppt|xl)\/media\/[^/]+\.(?:png|jpe?g|webp|gif)$|^Picture
 
 const ENTIDADES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
+/**
+ * Um padrão `abre[\s\S]*?fecha` com várias aberturas sem fechamento percorre o
+ * resto do arquivo a cada abertura: um .docx de poucos KB, mas com meio MB de
+ * `<w:tc >`, travava o painel por segundos. O que vem depois do último
+ * fechamento nunca casa, então cortá-lo antes deixa a varredura linear.
+ */
+const ateOUltimo = (texto, fecho) => {
+  const fim = texto.lastIndexOf(fecho);
+  return fim < 0 ? "" : texto.slice(0, fim + fecho.length);
+};
+
+/** `texto.replace(padrao, troca)` só onde o padrão pode casar; o que vem depois do último `fecho` segue intacto. */
+const trocarAteOUltimo = (texto, fecho, padrao, troca) => {
+  const cabeca = ateOUltimo(texto, fecho);
+  return cabeca.replace(padrao, troca) + texto.slice(cabeca.length);
+};
+
 /** Tira as marcações que sobraram e desfaz as entidades do XML. */
 const semMarcacao = (xml) =>
   xml
-    .replace(/<[^>]*>/g, "")
+    .replace(/<[^<>]*>/g, "")
     .replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_tudo, nome) => {
       if (nome[0] !== "#") return ENTIDADES[nome.toLowerCase()];
       const codigo = nome[1].toLowerCase() === "x" ? parseInt(nome.slice(2), 16) : parseInt(nome.slice(1), 10);
@@ -53,25 +70,24 @@ const arrumar = (texto) =>
 
 /** Word: parágrafos em linhas; cada linha de tabela em uma linha, com as células separadas por tabulação. */
 function textoDoWord(xml) {
-  const corpo = xml
-    .replace(/<w:tc[ >][\s\S]*?<\/w:tc>/g, (celula) => `${celula.replace(/<\/w:p>/g, " ").replace(/<w:(?:br|cr)\b[^>]*\/>/g, " ")}\t`)
+  const corpo = trocarAteOUltimo(xml, "</w:tc>", /<w:tc[ >][\s\S]*?<\/w:tc>/g, (celula) => `${celula.replace(/<\/w:p>/g, " ").replace(/<w:(?:br|cr)\b[^<>]*\/>/g, " ")}\t`)
     .replace(/<\/w:tr>/g, "\n")
-    .replace(/<w:tab\b[^>]*\/>/g, "\t")
-    .replace(/<w:(?:br|cr)\b[^>]*\/>/g, "\n")
+    .replace(/<w:tab\b[^<>]*\/>/g, "\t")
+    .replace(/<w:(?:br|cr)\b[^<>]*\/>/g, "\n")
     .replace(/<\/w:p>/g, "\n");
   // O fim do último parágrafo de uma célula não deixa espaço antes da tabulação.
   return semMarcacao(corpo).replace(/ +\t/g, "\t");
 }
 
 /** PowerPoint: o texto de um slide, um parágrafo por linha. */
-const textoDoSlide = (xml) => semMarcacao(xml.replace(/<a:br\b[^>]*\/>/g, "\n").replace(/<\/a:p>/g, "\n"));
+const textoDoSlide = (xml) => semMarcacao(xml.replace(/<a:br\b[^<>]*\/>/g, "\n").replace(/<\/a:p>/g, "\n"));
 
 /** OpenDocument (texto, planilha ou apresentação): tudo está em content.xml. */
 const textoDoOpenDocument = (xml) =>
   semMarcacao(
     xml
-      .replace(/<text:tab\b[^>]*\/>/g, "\t")
-      .replace(/<text:line-break\b[^>]*\/>/g, "\n")
+      .replace(/<text:tab\b[^<>]*\/>/g, "\t")
+      .replace(/<text:line-break\b[^<>]*\/>/g, "\n")
       .replace(/<\/table:table-cell>/g, "\t")
       .replace(/<\/table:table-row>/g, "\n")
       .replace(/<\/text:(?:p|h)>/g, "\n"),
@@ -79,19 +95,19 @@ const textoDoOpenDocument = (xml) =>
 
 /** Excel: os textos repetidos ficam numa tabela à parte, e as células apontam para ela. */
 const textosDoExcel = (xml) =>
-  [...xml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map(([, item]) =>
+  [...ateOUltimo(xml, "</si>").matchAll(/<si\b[^<>]*>([\s\S]*?)<\/si>/g)].map(([, item]) =>
     // O <rPh> é a leitura fonética de textos em japonês: não é conteúdo da célula.
-    semMarcacao(item.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").replace(/<\/t>/g, "</t>")),
+    semMarcacao(trocarAteOUltimo(item, "</rPh>", /<rPh\b[\s\S]*?<\/rPh>/g, "").replace(/<\/t>/g, "</t>")),
   );
 
 /** Excel: uma planilha, linha por linha, com as células separadas por tabulação. */
 function textoDaPlanilha(xml, textos) {
   const linhas = [];
-  for (const [, linha] of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+  for (const [, linha] of ateOUltimo(xml, "</row>").matchAll(/<row\b[^<>]*>([\s\S]*?)<\/row>/g)) {
     const celulas = [];
-    for (const [, atributos, dentro] of linha.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    for (const [, atributos, dentro] of linha.slice(0, Math.max(linha.lastIndexOf("</c>") + 4, linha.lastIndexOf("/>") + 2)).matchAll(/<c\b([^<>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const tipo = /\bt="([^"]*)"/.exec(atributos)?.[1];
-      const valor = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(dentro ?? "")?.[1];
+      const valor = /<v\b[^<>]*>([\s\S]*?)<\/v>/.exec(ateOUltimo(dentro ?? "", "</v>"))?.[1];
       if (tipo === "s") celulas.push(textos[Number(valor)] ?? "");
       else if (tipo === "inlineStr") celulas.push(semMarcacao(dentro ?? ""));
       else celulas.push(valor === undefined ? "" : semMarcacao(valor));

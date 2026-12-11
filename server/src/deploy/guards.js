@@ -1,6 +1,7 @@
 import { HttpError } from "../http.js";
 import { runtimeConfig } from "../config.js";
 import { identityAllows } from "../security/permissions.js";
+import { clientAddress } from "../security/network.js";
 import { RateLimiter, scheduleThrottlePruning } from "../security/throttle.js";
 import { assertIdentifier } from "./input.js";
 
@@ -9,7 +10,12 @@ import { assertIdentifier } from "./input.js";
 const mutationLimiter = new RateLimiter({ limit: 30, windowMs: 60_000 });
 scheduleThrottlePruning(mutationLimiter);
 
-const clientKey = (req) => req.socket.remoteAddress ?? "desconhecido";
+/**
+ * A cota é de quem pede, não do endereço: atrás de um proxy todos chegam do
+ * mesmo IP, e um só esgotaria a cota de todos. Quem tem identidade (chave) é
+ * contado por ela; o resto, pelo IP real.
+ */
+const clientKey = (req) => (req.identity ? `chave:${req.identity.id}` : clientAddress(req));
 
 export const assertMutationAllowed = (req) => {
   // A permissão é conferida aqui, e não rota a rota: toda mutação de deploy já

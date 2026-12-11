@@ -1,7 +1,8 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
-import { isLocalNetworkAddress } from "./security/network.js";
+import { isIP } from "node:net";
+import { isLocalNetworkAddress, parseAddressList } from "./security/network.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(here, "..", "..");
@@ -48,29 +49,50 @@ const publicBaseFrom = (override, mcpUrl) => {
   }
 };
 
+/** Tamanho mínimo da chave do administrador quando o painel é alcançável de fora. */
+export const MIN_EXTERNAL_TOKEN_LENGTH = 24;
+
+const allowExternal = () => process.env.PANEL_ALLOW_EXTERNAL === "1";
+
 const getServerHost = () => {
   const host = (process.env.SERVER_HOST ?? "127.0.0.1").trim().toLowerCase();
-  if (
-    host !== "0.0.0.0" &&
-    host !== "localhost" &&
-    !isLocalNetworkAddress(host)
-  ) {
-    throw new Error(
-      "SERVER_HOST deve apontar para loopback ou um endereço IP privado da rede local.",
-    );
-  }
-  return host;
+  if (host === "0.0.0.0" || host === "localhost" || isLocalNetworkAddress(host)) return host;
+  // Com o acesso externo ligado, qualquer interface vale (um IP público da
+  // máquina, `::`): quem decide quem entra é a política de rede, não o bind.
+  if (allowExternal() && isIP(host) !== 0) return host;
+  throw new Error(
+    "SERVER_HOST deve apontar para loopback ou um endereço IP privado da rede local" +
+      " (ou outro IP, se PANEL_ALLOW_EXTERNAL=1).",
+  );
 };
+
+const listFromEnv = (name, options) => {
+  const { list, error } = parseAddressList(process.env[name], options);
+  if (error) throw new Error(`${name}: ${error}`);
+  return list;
+};
+
+/**
+ * A política de rede do `.env`: quem pode falar com a API (`security/network.js`).
+ * Valores inválidos derrubam a subida com a explicação — um filtro de IP lido
+ * pela metade seria pior do que nenhum.
+ */
+const getNetworkPolicy = () => ({
+  allowExternal: allowExternal(),
+  allowedIps: listFromEnv("PANEL_ALLOWED_IPS"),
+  trustedProxies: listFromEnv("PANEL_TRUST_PROXY", { rejectWholeInternet: true }),
+  allowedHosts: (process.env.LAN_ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((host) => host.trim().toLowerCase())
+    .filter(Boolean),
+});
 
 export const config = {
   port: getPort(),
   // Por padrão só a própria máquina alcança a API. Abrir para a LAN exige
   // SERVER_HOST=0.0.0.0 e, na prática, uma PANEL_ACCESS_TOKEN.
   serverHost: getServerHost(),
-  allowedHosts: (process.env.LAN_ALLOWED_HOSTS ?? "")
-    .split(",")
-    .map((host) => host.trim().toLowerCase())
-    .filter(Boolean),
+  network: getNetworkPolicy(),
   rootFolderId: process.env.DRIVE_ROOT_FOLDER_ID ?? "",
   credentialsPath: path.isAbsolute(process.env.GOOGLE_CREDENTIALS_PATH ?? "")
     ? process.env.GOOGLE_CREDENTIALS_PATH
@@ -126,6 +148,23 @@ export const config = {
 export const assertStartupConfig = () => {
   if (!config.rootFolderId) {
     throw new Error("DRIVE_ROOT_FOLDER_ID não definido no .env");
+  }
+
+  const token = (process.env.PANEL_ACCESS_TOKEN ?? "").trim();
+  if (config.network.allowExternal) {
+    // Aberto para fora, a chave é a única tranca que resta: sem ela, ou curta
+    // demais para resistir a tentativas pela internet, o painel não sobe.
+    if (token.length < MIN_EXTERNAL_TOKEN_LENGTH) {
+      throw new Error(
+        `PANEL_ALLOW_EXTERNAL=1 exige PANEL_ACCESS_TOKEN com pelo menos ${MIN_EXTERNAL_TOKEN_LENGTH} caracteres` +
+          " (gere uma com `npm run chave`).",
+      );
+    }
+  }
+  // Atrás de um proxy o socket é sempre o dele, e o "painel sem chave só na
+  // própria máquina" deixa de proteger: a chave passa a ser obrigatória.
+  if (config.network.trustedProxies && !token) {
+    throw new Error("PANEL_TRUST_PROXY exige PANEL_ACCESS_TOKEN: atrás de um proxy o painel não pode ficar sem chave.");
   }
 };
 

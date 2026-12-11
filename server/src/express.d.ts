@@ -8,6 +8,10 @@ declare global {
   namespace Express {
     interface Request {
       identity?: Identity;
+      /** O IP real de quem pediu, já resolvido pela política de rede (`security/network.js`). */
+      clientAddress?: string;
+      /** A requisição chegou por HTTPS, direto ou pelo proxy confiável. */
+      isSecure?: boolean;
       /** O projeto criado no painel a que o `:id` da rota se refere. */
       localProject?: {
         id: string;

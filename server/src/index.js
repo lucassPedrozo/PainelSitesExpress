@@ -8,6 +8,39 @@ import { resumeGenerationWatch } from "./lovable/progress.js";
 import { startSharePreviewWatch } from "./preview/service.js";
 import { configureSessionPersistence } from "./security/access.js";
 
+const descreverRede = () => {
+  const { allowExternal, allowedIps, trustedProxies } = config.network;
+  const partes = [
+    allowExternal
+      ? "ACESSO EXTERNO LIGADO (qualquer endereço chega à tela de entrada; a chave do administrador é a tranca)"
+      : "somente loopback e endereços privados",
+  ];
+  if (allowedIps) partes.push(`só os IPs ${allowedIps.entries.join(", ")}`);
+  partes.push(
+    trustedProxies
+      ? `proxy confiável: ${trustedProxies.entries.join(", ")}`
+      : "pedidos encaminhados por proxy são bloqueados",
+  );
+  return `${partes.join("; ")}.`;
+};
+
+const avisosDeRede = () => {
+  const { allowExternal, trustedProxies, allowedIps, allowedHosts } = config.network;
+  const avisos = [];
+  if (allowExternal && !trustedProxies) {
+    avisos.push(
+      "o acesso externo está ligado sem proxy/túnel: o tráfego e a chave seguem em HTTP puro pela internet. Prefira um túnel com HTTPS (Cloudflare Tunnel, Tailscale) e PANEL_TRUST_PROXY.",
+    );
+  }
+  if (allowExternal && !allowedIps) {
+    avisos.push("PANEL_ALLOWED_IPS está vazio: qualquer IP da internet pode tentar a chave. Se os acessos saem de poucos lugares, liste-os.");
+  }
+  if (allowExternal && trustedProxies && allowedHosts.length === 0) {
+    avisos.push("LAN_ALLOWED_HOSTS está vazio: o domínio público do painel será recusado (Host inválido).");
+  }
+  return avisos;
+};
+
 /**
  * Partida do painel: confere a configuração, retoma as sessões e abre a porta.
  * As rotas e os middlewares moram em `app.js`, e cada grupo de rotas no seu
@@ -58,9 +91,8 @@ server.on("listening", () => {
     .catch((err) => console.warn("[claude] a fila não subiu:", err?.message ?? err));
   console.log(`Painel Gerenciador em http://localhost:${config.port}`);
   console.log(`Pasta raiz: ${config.rootFolderId}`);
-  console.log(
-    "Política de rede: somente loopback e endereços privados; proxies são bloqueados.",
-  );
+  console.log(`Política de rede: ${descreverRede()}`);
+  for (const aviso of avisosDeRede()) console.warn(`Aviso: ${aviso}`);
   if (
     !runtimeConfig().panelAccessToken &&
     config.serverHost !== "127.0.0.1" &&

