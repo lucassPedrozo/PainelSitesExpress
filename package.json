@@ -18,7 +18,10 @@
     "motor:historico": "node scripts/importar-historico.mjs",
     "motor:isca": "node scripts/isca-do-claude.mjs",
     "typecheck": "npm --prefix server run typecheck && npm --prefix web run typecheck && node scripts/motor.mjs run typecheck",
-    "segredos": "node scripts/verificar-segredos.mjs"
+    "segredos": "node scripts/verificar-segredos.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "chave": "node scripts/gerar-chave.mjs",
+    "exportar": "node scripts/exportar.mjs"
   },
   "private": true,
   "devDependencies": {

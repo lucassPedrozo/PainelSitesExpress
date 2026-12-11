@@ -35,3 +35,10 @@ web/vite.teste-*.config.ts
 
 # Permissões que o Claude Code grava ao aprovar comandos neste projeto
 .claude/settings.local.json
+
+# Chaves e certificados soltos, e os pacotes que `npm run exportar` monta (levam dados e .env)
+*.pem
+*.key
+*.pfx
+*.p12
+/exportacao/

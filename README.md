@@ -6,7 +6,7 @@ O Painel Sites Express conduz o fluxo inteiro de um site institucional feito em 
 
 O princípio que orienta o projeto: **nenhum segredo chega ao navegador, e nenhuma ação que custa dinheiro acontece por acidente**. A chave da service account, o `refresh_token` do Lovable, o token do GitHub e as senhas de FTP vivem só no backend; a interface recebe no máximo uma dica mascarada (`github_pat_…a1b2`). As duas operações que custam — a geração no Lovable, que debita crédito, e a geração pelo Claude, que consome a assinatura do Claude Code — ficam cada uma atrás da sua trava no `.env`, desligadas por padrão: enquanto a trava não é ligada, o painel monta e confere o pedido inteiro, mas nunca chama `create_project` nem dispara o `claude`.
 
-A API inteira roda atrás de uma política de rede própria: escuta só em `127.0.0.1` por padrão, aceita apenas loopback e faixas privadas quando aberta para a rede interna, rejeita origens cruzadas e headers de proxy, e exige uma chave de acesso por pessoa, guardada em hash e revogável isoladamente.
+A API inteira roda atrás de uma política de rede própria, configurada no `.env`: escuta só em `127.0.0.1` por padrão, aceita apenas loopback e faixas privadas quando aberta para a rede interna, e só aceita a internet com `PANEL_ALLOW_EXTERNAL=1` (com chave forte, lista de IPs e proxy confiável opcionais). Rejeita origens cruzadas e headers de proxy não confiáveis, e exige uma chave de acesso por pessoa, guardada em hash e revogável isoladamente.
 
 ## Funcionalidades
 
@@ -81,6 +81,14 @@ npm run build
 ```bash
 npm start
 ```
+
+**Diagnóstico da instalação** — confere Node, dependências, `.env`, chave do Google, porta, Claude Code (e a conta `@joinvix.com.br`), navegador e a política de rede, e diz o que falta. Não grava nada nem chama serviço externo:
+
+```bash
+npm run doctor
+```
+
+**Levar o painel para outro computador** — `npm run exportar` monta um `.zip` limpo (sem `.env`, chaves, logs nem `node_modules`); `-- --motor`, `-- --dados` e `-- --env` acrescentam o motor, o estado do painel e um `.env` para o operador. `npm run chave` gera uma chave de administrador forte. O passo a passo de quem recebe está em [`docs/OPERADOR.md`](docs/OPERADOR.md), e a auditoria de segurança em [`docs/AUDITORIA-SEGURANCA.md`](docs/AUDITORIA-SEGURANCA.md).
 
 **Verificação completa** (lint, tipos, testes e build — o mesmo que roda no CI):
 

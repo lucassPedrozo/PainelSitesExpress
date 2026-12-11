@@ -170,11 +170,14 @@ O arquivo `.env` na raiz define:
 | `DEFAULT_FTP_HOST`        | Opcional: pré-preenche o servidor FTP em repositórios novos      |
 | `HOSTING_SERVERS`         | Opcional: `Nome=IP, Nome=IP` dos servidores de hospedagem; a publicação confere se o domínio já aponta para um deles |
 | `SERVER_HOST`             | Interface de escuta da API (padrão `127.0.0.1`)                  |
-| `PANEL_ACCESS_TOKEN`      | Chave de acesso ao painel — obrigatória fora do loopback          |
+| `PANEL_ACCESS_TOKEN`      | Chave de acesso ao painel — obrigatória fora do loopback; 24+ caracteres com `PANEL_ALLOW_EXTERNAL=1` |
+| `PANEL_ALLOW_EXTERNAL`    | `1` aceita endereços públicos (a internet), além da rede local (padrão `0`) |
+| `PANEL_ALLOWED_IPS`       | Opcional: só estes IPs/faixas CIDR falam com o painel, na LAN ou fora dela |
+| `PANEL_TRUST_PROXY`       | Opcional: IP do proxy/túnel em que se confia para dizer o IP real do visitante |
 | `BETTERLINKS_MCP_URL`     | Endpoint MCP do BetterLinks, que encurta o link do cliente         |
 | `BETTERLINKS_MCP_TOKEN`   | Token de conexão do MCP do BetterLinks                            |
 | `BETTERLINKS_PUBLIC_BASE` | Opcional: domínio dos links curtos, se diferente do MCP            |
-| `LAN_ALLOWED_HOSTS`       | Hostnames internos extras aceitos, separados por vírgula          |
+| `LAN_ALLOWED_HOSTS`       | Domínios pelos quais o painel é aberto (internos ou públicos), separados por vírgula |
 | `DEV_AREA_URL`            | Domínio da área de desenvolvimento (link de aprovação do cliente) |
 | `DEV_AREA_FTP_SERVER` / `_LOGIN` / `_PASSWORD` | FTP desse domínio                     |
 | `DEV_AREA_FTP_DIR`        | Opcional: pasta do domínio no FTP (padrão `domains/<domínio>/public_html`) |
@@ -242,9 +245,24 @@ Deploy, que gravava quatro destas chaves com outros textos. (As rotas
 O painel guarda a chave da service account, o `refresh_token` do Lovable e o token do
 GitHub. A API inteira, e não só a publicação, roda atrás da mesma política:
 
-- aceita loopback, IPv4 privado (`10/8`, `172.16/12`, `192.168/16`) e IPv6 local;
-- rejeita IPs públicos, hosts públicos, origens cruzadas e headers de proxy;
-- não confia em `X-Forwarded-For` ou semelhantes;
+- aceita loopback, IPv4 privado (`10/8`, `172.16/12`, `192.168/16`) e IPv6 local — **e,
+  só com `PANEL_ALLOW_EXTERNAL=1`, endereços públicos**;
+- `PANEL_ALLOWED_IPS`, quando preenchida, estreita nos dois modos: só esses IPs/faixas
+  (e a própria máquina) passam;
+- rejeita hosts que não sejam locais nem listados em `LAN_ALLOWED_HOSTS` (defesa contra
+  *DNS rebinding*), origens cruzadas e headers de proxy;
+- só confia em `X-Forwarded-For` e `X-Forwarded-Proto` quando o socket é um dos IPs de
+  `PANEL_TRUST_PROXY`, e então lê o IP real **da direita para a esquerda** (o primeiro que
+  não é proxy nosso) — o que o visitante escreve à esquerda não vale. Esse IP real
+  (`req.clientAddress`) é o usado pelo bloqueio de tentativas, pelas cotas e pela decisão
+  "é a própria máquina?";
+- com a conexão em HTTPS (direta ou informada pelo proxy confiável) o cookie ganha `Secure`
+  e a resposta leva HSTS;
+- recusa subir com `PANEL_ALLOW_EXTERNAL=1` e chave com menos de 24 caracteres, e com
+  `PANEL_TRUST_PROXY` sem chave; faixas largas demais (`/0`) em `PANEL_TRUST_PROXY` são
+  recusadas;
+- `/API/...` e `/api/...` são tratados igual (`case sensitive routing` ligado e a
+  autenticação sem diferenciar maiúsculas): foi um desvio completo da autenticação;
 - bloqueia progressivamente tentativas repetidas de autenticação e limita as operações
   que alteram repositórios;
 - aplica CSP, bloqueio de iframe, `nosniff`, política de referrer e de permissões.
@@ -253,6 +271,18 @@ Por padrão a API escuta só em `127.0.0.1`, então nada trafega pela rede. Abri
 outras máquinas exige `SERVER_HOST=0.0.0.0` **e** `PANEL_ACCESS_TOKEN` — o servidor
 avisa no arranque se a chave estiver faltando. O tráfego continua em HTTP: use apenas
 em rede confiável, sem expor a porta no roteador.
+
+**Acesso de fora da rede local.** Usar o painel de outra rede, no computador em que ele
+roda, não pede nada disto (o navegador fala com `localhost`). Só quando *outra máquina*
+precisa alcançá-lo: `PANEL_ALLOW_EXTERNAL=1` e uma chave forte; o arranque avisa quando
+isso acontece sem proxy/túnel (HTTP puro pela internet) ou sem `PANEL_ALLOWED_IPS`. Os
+arranjos recomendados (Tailscale; túnel HTTPS) estão em [`OPERADOR.md`](OPERADOR.md).
+Quem altera a rede, a chave e os programas que o painel lança
+(`PANEL_ACCESS_TOKEN`, `SERVER_HOST`, `PORT`, `PANEL_ALLOW_EXTERNAL`, `PANEL_ALLOWED_IPS`,
+`PANEL_TRUST_PROXY`, `LAN_ALLOWED_HOSTS`, `CLAUDE_BIN`, `CLAUDE_BROWSER_PATH`,
+`GOOGLE_CREDENTIALS_PATH`) é só a chave mestra: a permissão `configurar` não basta.
+Administrar chaves de acesso de fora da LAN também exige a chave mestra *e* o acesso
+externo ligado.
 
 Antes de autenticar, a única rota que responde é `GET /api/gate`, e ela devolve
 apenas `{ authenticationRequired }`. `/api/health` e `/api/deploy/status` **exigem a
