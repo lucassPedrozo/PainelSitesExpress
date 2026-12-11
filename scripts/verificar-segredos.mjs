@@ -32,6 +32,8 @@ const CHAVES_PUBLICAS = new Set([
   "PREVIEW_WATCH_INTERVAL_MS", "DEV_AREA_WATCH_INTERVAL_MS", "DEV_AREA_FTP_DIR",
   "DEV_AREA_FTP_PROTOCOL", "DEV_AREA_FTP_PORT", "GENERATION_ENGINE",
   "GEMINI_MODEL", "PANEL_DATA_DIR",
+  // O nome do repositório de dados e o intervalo da sincronização: configuração, não segredo.
+  "PANEL_SYNC_REPO", "PANEL_SYNC_MINUTES",
   // As escolhas do motor Claude são palavras comuns ("medium", "autoral",
   // "expressivo"): procuradas como segredo, apareceriam em metade do código.
   "CLAUDE_ENABLE_GENERATION", "CLAUDE_HUMAN_APPROVAL", "CLAUDE_MODEL", "CLAUDE_REASONING_EFFORT",
@@ -158,8 +160,12 @@ function segredosConhecidos(base) {
     }
   };
   const enviados = join(dados, PASTA_DOS_ENVIADOS) + sep;
+  // `sync/` é o clone do repositório de dados e os conflitos guardados: cópias dos
+  // mesmos arquivos de `projetos/`, que já são varridos. Lidos com o nome do arquivo
+  // valendo, um `session.json` de site seria tomado por banco de sessões do painel.
+  const copiasDaSincronizacao = join(dados, "sync") + sep;
   for (const arquivo of new Set([...chaves, ...jsonsEm(dados)])) {
-    if (!existsSync(arquivo)) continue;
+    if (!existsSync(arquivo) || arquivo.startsWith(copiasDaSincronizacao)) continue;
     const enviado = arquivo.startsWith(enviados);
     // Dois sites enviados têm arquivos de mesmo nome: o rótulo leva o caminho
     // inteiro, para o valor de um não tomar o lugar do valor do outro.
