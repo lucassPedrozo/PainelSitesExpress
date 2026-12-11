@@ -59,7 +59,7 @@
     --spacing-card-touch: 18.375rem;
 
     /*
-     * Movimento — ver "Motion" no DESIGN.md. Uma curva de chegada só, que
+     * Movimento — ver "Motion" em docs/DESIGN.md. Uma curva de chegada só, que
      * desacelera com confiança (nada de quique); o que sai, sai mais rápido.
      * Só transform e opacidade. O momento autoral é o gráfico se escrevendo
      * (draw → wash → settle); o resto é continuidade e resposta, em 150–300ms.
@@ -102,7 +102,7 @@
 }
 
 /*
- * O sistema do painel — ver DESIGN.md na raiz.
+ * O sistema do painel — ver docs/DESIGN.md.
  *
  * Toda cor e todo tamanho das telas sai daqui. As telas usam os nomes
  * (bg-card, text-stage-link, text-page…), nunca um valor solto: assim os dois

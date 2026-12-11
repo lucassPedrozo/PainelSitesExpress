@@ -183,4 +183,4 @@ console.log("  - o arquivo .json da service account do Google (o caminho está e
 if (!tem("--motor")) console.log("  - o pacote do motor (joinvixable/) — rode de novo com --motor, ou clone o repositório privado;");
 console.log("  - nada mais: Node 22, Git, Claude Code (login @joinvix.com.br) e Chrome/Edge ele instala.");
 if (!tem("--dados")) console.log("\nSem --dados o painel dele começa vazio (sem as etapas e tags dos projetos). Com --dados vão painel.json e as pastas de projetos locais.");
-console.log("\nNo computador dele: descompactar, `npm run setup`, colocar o .env e o .json da Google, `npm run doctor`, `npm run build`, `npm start`. Passo a passo em docs/OPERADOR.md.");
+console.log("\nNo computador dele: descompactar, `npm run setup`, colocar o .env e o .json da Google, `npm run doctor`, `npm run build`, `npm start`. Passo a passo em docs/OPERADOR.md (quem recebe) e docs/EXPORTACAO.md (quem exporta).");

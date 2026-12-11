@@ -44,7 +44,7 @@ A API inteira roda atrás de uma política de rede própria, configurada no `.en
 - `joinvixable/` — o pacote do motor Claude: prompts, biblioteca de seções, template e pipeline. É conhecimento interno e vive num repositório privado, clonado nessa pasta; não é versionado aqui, e o painel funciona sem ele (o motor aparece como não instalado)
 - `launcher/` — lançador para Windows, compilado localmente com `build.ps1`
 - `scripts/` — varredura de segredos, para rodar antes de cada publicação; o atalho que roda os comandos do pacote do motor; a importação do histórico de layouts; e a conferência das permissões do Claude Code (`npm run motor:isca`)
-- `docs/` — o [guia técnico](docs/GUIA-TECNICO.md), com a árvore completa das pastas, e os registros das auditorias de interface
+- `docs/` — toda a documentação, fora este README: o [guia técnico](docs/GUIA-TECNICO.md), com a árvore completa das pastas; o [guia de exportação](docs/EXPORTACAO.md) e o [guia do operador](docs/OPERADOR.md); a [auditoria de segurança](docs/AUDITORIA-SEGURANCA.md); e o produto ([`PRODUCT.md`](docs/PRODUCT.md)) e o sistema visual ([`DESIGN.md`](docs/DESIGN.md))
 
 ## Como executar
 
@@ -88,7 +88,7 @@ npm start
 npm run doctor
 ```
 
-**Levar o painel para outro computador** — `npm run exportar` monta um `.zip` limpo (sem `.env`, chaves, logs nem `node_modules`); `-- --motor`, `-- --dados` e `-- --env` acrescentam o motor, o estado do painel e um `.env` para o operador. `npm run chave` gera uma chave de administrador forte. O passo a passo de quem recebe está em [`docs/OPERADOR.md`](docs/OPERADOR.md), e a auditoria de segurança em [`docs/AUDITORIA-SEGURANCA.md`](docs/AUDITORIA-SEGURANCA.md).
+**Levar o painel para outro computador** — `npm run exportar` monta um `.zip` limpo (sem `.env`, chaves, logs nem `node_modules`); `-- --motor`, `-- --dados` e `-- --env` acrescentam o motor, o estado do painel e um `.env` para o operador. `npm run chave` gera uma chave de administrador forte. O passo a passo de quem exporta está em [`docs/EXPORTACAO.md`](docs/EXPORTACAO.md); o de quem recebe, em [`docs/OPERADOR.md`](docs/OPERADOR.md); a auditoria de segurança, em [`docs/AUDITORIA-SEGURANCA.md`](docs/AUDITORIA-SEGURANCA.md). Com `PANEL_SYNC_REPO` no `.env`, os projetos criados no painel são sincronizados entre os computadores por um repositório privado (ver o guia do operador).
 
 **Verificação completa** (lint, tipos, testes e build — o mesmo que roda no CI):
 

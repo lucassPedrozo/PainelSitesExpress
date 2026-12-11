@@ -22,6 +22,9 @@ server/data/
 # privado próprio, clonado nesta pasta, e nunca entra neste repositório.
 /joinvixable/
 
+# Cache e configuração local da ferramenta de design (caminhos absolutos desta máquina)
+.impeccable/
+
 # Logs de execução local
 *.log
 

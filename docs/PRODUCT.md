@@ -60,7 +60,7 @@ Em aberto: as cores e a tipografia oficiais da Joinvix ainda não foram indicada
 ## Evidence on Hand
 
 - Dados reais do fluxo em `server/data/` (não versionado): projetos, gerações, publicações e histórico de execuções.
-- Documentação: `README.md` e `docs/GUIA-TECNICO.md`.
+- Documentação: `README.md` na raiz e o resto em `docs/` (`GUIA-TECNICO.md`, `OPERADOR.md`, `EXPORTACAO.md`).
 - Não há depoimentos, métricas de uso ou material de marketing; o painel é ferramenta interna e trabalho futuro não deve fabricá-los.
 
 ## Product Principles

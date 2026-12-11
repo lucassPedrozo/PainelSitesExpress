@@ -2,8 +2,8 @@
 
 Para quem vai instalar o painel num computador da empresa e tocá-lo sozinho, em
 qualquer rede (casa, Wi-Fi de terceiros, 4G). Não pede conhecimento do código; pede
-saber abrir um terminal. A explicação técnica completa está em
-[`GUIA-TECNICO.md`](GUIA-TECNICO.md).
+saber abrir um terminal. Quem entrega o painel segue o [`EXPORTACAO.md`](EXPORTACAO.md); a
+explicação técnica completa está em [`GUIA-TECNICO.md`](GUIA-TECNICO.md).
 
 ## 1. A ideia em duas linhas
 
